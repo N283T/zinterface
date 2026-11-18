@@ -1,0 +1,27 @@
+pdb_id	ligand_resname	ligand_chain	ligand_resseq	note
+1stp	BTN	A	300	streptavidin-biotin; dense H-bond network, hydrophobic
+3ptb	BEN	A	1	trypsin-benzamidine; amidinium-Asp189 salt bridge, H-bonds
+4dfr	MTX	A	161	DHFR-methotrexate; Arg57 salt bridge, H-bonds, Phe31 stacking
+1eve	E20	A	2001	AChE-donepezil; parallel stacking Trp84/Trp279, cation-pi Phe330
+2reg	CHT	A	1	ChoX-choline; cation-pi aromatic cage (Trp/Tyr box)
+4qnb	1B0	A	301	PLIP literature set; cation-pi with ligand ring (laro)
+1h2t	7MG	Z	1152	CBC20-m7GpppG cap; parallel sandwich stacking Tyr20/Tyr43, cation-pi
+3og7	032	A	1	BRAF V600E-vemurafenib; Cl/F ligand, hydrophobic, hinge H-bonds, cation-pi Lys483
+2w26	RIV	A	1001	FXa-rivaroxaban; chlorothiophene in S1, T-shaped stacking Tyr228
+1iep	STI	A	201	ABL-imatinib; hydrophobic, hinge H-bond, stacking
+3ert	OHT	A	600	ERalpha-4-hydroxytamoxifen; hydrophobic pocket, Glu353/Arg394 H-bonds, Asp351 ionic
+1hvi	A77	A	800	HIV-1 protease-A77003; H-bonds to both chains (A and B), hydrophobic
+1m17	AQ4	A	999	EGFR-erlotinib; hinge H-bond Met769, hydrophobic
+1xdn	ATP	A	501	RNA ligase-ATP; phosphate salt bridges, adenine stacking (Mg present)
+2w0s	BVP	B	1207	vaccinia TK-brivudine; Br halogen bond Asn65, stacking Phe68, salt bridges
+1p5e	TBS	A	301	CDK2-tetrabromobenzotriazole; Br halogen bonds Ile10/Leu83
+4agl	P84	A	400	p53 Y220C-PhiKan784; I halogen bond Leu145, water bridges
+2ito	IRE	A	2020	EGFR-gefitinib; Cl halogen bond to Leu788 O, hinge H-bond
+1a6m	HEM	A	154	myoglobin 1.0 A; Fe-His93 metal, hydrophobic, propionate ionic
+2cpp	HEM	A	417	P450cam; Fe-Cys357 thiolate metal, propionate salt bridges
+1rmd	ZN	A	119	RAG1 dimerization domain; Zn Cys3His
+3ks3	ZN	A	262	carbonic anhydrase II 0.9 A; Zn His3
+5p21	MG	A	168	H-Ras-GppNHp; Mg coordinated by Ser17/Thr35 (+ waters, nucleotide)
+1brs	.	D	.	PPI barnase(A)-barstar(D); interface salt bridges/H-bonds (side1 = chain D)
+1vfb	.	C	.	PPI D1.3 Fv(A,B)-hen egg lysozyme(C); antibody interface (side1 = chain C)
+1ao7	.	C	.	PPI A6 TCR(D,E)/HLA-A2(A,B)-Tax peptide(C); peptide in groove (side1 = chain C)

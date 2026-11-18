@@ -1,0 +1,23 @@
+[workspace]
+name = "zinterface-validation"
+description = "PLIP / ProLIF oracle environment for validating zinterface"
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "linux-64"]
+
+[dependencies]
+python = "3.12.*"
+plip = "3.0.*"
+openbabel = "3.*"
+prolif = "2.2.*"
+rdkit = "*"
+mdanalysis = "*"
+gemmi = "*"
+ruff = "*"
+
+[tasks]
+check-benchmark = "python check_benchmark.py"
+run-plip = "python run_plip.py"
+run-prolif = "python run_prolif.py"
+run-zinterface = "python run_zinterface.py"
+compare = "python compare.py"
+fmt = "ruff format . && ruff check --fix ."
