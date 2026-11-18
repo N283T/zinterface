@@ -88,7 +88,9 @@ donates or carries the cation, the stacking geometry, or the bridging water.
 H-bond angles are checked only when the input has explicit hydrogens. For
 heavy-atom-only structures, a distance criterion plus an antecedent-angle
 criterion is used instead. To add hydrogens first, use
-[`zhyd`](https://github.com/N283T/zhyd).
+[`zhyd`](https://github.com/N283T/zhyd). Explicit hydrogens are trusted as
+given: if their placement is doubtful, `--no-hydrogens` discards them and the
+heavy-atom criteria apply.
 
 ## Validation
 

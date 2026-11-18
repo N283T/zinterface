@@ -40,12 +40,28 @@ pub const Analysis = struct {
     }
 };
 
+pub const Options = struct {
+    model: u32 = 1,
+    /// Drop hydrogen/deuterium atoms from the input before typing.
+    strip_hydrogens: bool = false,
+};
+
 /// Build an analysis from structure text. `ccd_sources` are CCD texts
 /// (already decompressed) searched for components missing from the
 /// embedded standard set.
-pub fn fromSource(allocator: std.mem.Allocator, source: []const u8, format: parser.InputFormat, model_num: u32, ccd_sources: []const []const u8) !Analysis {
-    var structure = try parser.parse(allocator, source, format, model_num);
+pub fn fromSource(allocator: std.mem.Allocator, source: []const u8, format: parser.InputFormat, options: Options, ccd_sources: []const []const u8) !Analysis {
+    var structure = try parser.parse(allocator, source, format, options.model);
     errdefer structure.deinit(allocator);
+    if (options.strip_hydrogens) {
+        var write: usize = 0;
+        for (structure.atoms.items) |a| {
+            const el = a.element.slice();
+            if (std.ascii.eqlIgnoreCase(el, "H") or std.ascii.eqlIgnoreCase(el, "D")) continue;
+            structure.atoms.items[write] = a;
+            write += 1;
+        }
+        structure.atoms.items.len = write;
+    }
     var dict = try ccd.Dictionary.initStandard(allocator);
     errdefer dict.deinit();
 

@@ -19,6 +19,7 @@ const Config = struct {
     kinds: zi.interactions.KindSet = zi.interactions.defaultKinds(),
     format: Format = .interactions,
     quiet: bool = false,
+    strip_hydrogens: bool = false,
 };
 
 fn printStdout(comptime format: []const u8, args: anytype) void {
@@ -50,6 +51,7 @@ fn usage(program: []const u8) void {
         \\  --features           Print per-atom chemical typing instead of interactions
         \\  --ccd PATH           CCD file (components.cif[.gz] or single-component CIF)
         \\                       for ligand chemistry; repeatable. Default: $ZINTERFACE_CCD
+        \\  --no-hydrogens       Ignore hydrogens in the input (heavy-atom criteria)
         \\  --model N            1-based model number (default: 1)
         \\  -o, --output PATH    Write TSV to PATH instead of stdout
         \\  -q, --quiet          Suppress warnings on stderr
@@ -144,6 +146,8 @@ fn parseArgs(args: []const []const u8, env_ccd: ?[]const u8) ?Config {
             if (config.model == 0) fail("model must be >= 1", .{});
         } else if (std.mem.eql(u8, arg, "-o") or std.mem.eql(u8, arg, "--output")) {
             config.output = needValue(args, &i, arg);
+        } else if (std.mem.eql(u8, arg, "--no-hydrogens")) {
+            config.strip_hydrogens = true;
         } else if (std.mem.eql(u8, arg, "-q") or std.mem.eql(u8, arg, "--quiet")) {
             config.quiet = true;
         } else if (std.mem.startsWith(u8, arg, "-")) {
@@ -181,7 +185,7 @@ fn run(allocator: std.mem.Allocator, config: Config) !void {
     var ccd_views: [max_ccd_paths][]const u8 = undefined;
     for (ccd_texts[0..n_texts], 0..) |t, k| ccd_views[k] = t;
 
-    var analysis = try zi.analysis.fromSource(allocator, source, format, config.model, ccd_views[0..n_texts]);
+    var analysis = try zi.analysis.fromSource(allocator, source, format, .{ .model = config.model, .strip_hydrogens = config.strip_hydrogens }, ccd_views[0..n_texts]);
     defer analysis.deinit();
     if (!config.quiet) for (analysis.untemplated) |name| {
         std.debug.print("Warning: no CCD template for '{s}'; bonds and chemistry perceived from geometry\n", .{name});

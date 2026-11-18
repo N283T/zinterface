@@ -33,7 +33,7 @@ fn pdb(allocator: std.mem.Allocator, atoms: []const A) ![]u8 {
 fn analyze(atoms: []const A) !zi.analysis.Analysis {
     const text = try pdb(std.testing.allocator, atoms);
     defer std.testing.allocator.free(text);
-    return zi.analysis.fromSource(std.testing.allocator, text, .pdb, 1, &.{});
+    return zi.analysis.fromSource(std.testing.allocator, text, .pdb, .{}, &.{});
 }
 
 fn count(records: []const zi.interactions.Record, kind: Kind) usize {
