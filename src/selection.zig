@@ -5,8 +5,21 @@ pub fn matches(atom: model.Atom, expression: []const u8) bool {
     var clauses = std.mem.splitScalar(u8, expression, ',');
     while (clauses.next()) |raw| {
         const clause = std.mem.trim(u8, raw, " ");
-        if (clause.len == 0 or std.ascii.eqlIgnoreCase(clause, "all")) continue;
-        if (std.ascii.eqlIgnoreCase(clause, "polymer")) {
+        if (clause.len > 1 and clause[0] == '!') {
+            if (matchesClause(atom, std.mem.trim(u8, clause[1..], " "))) return false;
+        } else if (!matchesClause(atom, clause)) return false;
+    }
+    return true;
+}
+
+fn matchesClause(atom: model.Atom, clause: []const u8) bool {
+    {
+        if (clause.len == 0 or std.ascii.eqlIgnoreCase(clause, "all")) return true;
+        if (std.ascii.eqlIgnoreCase(clause, "ion")) {
+            if (atom.record != .hetatm or !inList(atom.residue_name.slice(), &ion_names)) return false;
+        } else if (std.ascii.eqlIgnoreCase(clause, "artifact")) {
+            if (atom.record != .hetatm or !inList(atom.residue_name.slice(), &artifact_names)) return false;
+        } else if (std.ascii.eqlIgnoreCase(clause, "polymer")) {
             if (atom.record != .atom) return false;
         } else if (std.ascii.eqlIgnoreCase(clause, "protein")) {
             if (atom.record != .atom or !isAminoAcid(atom.residue_name.slice())) return false;
@@ -49,8 +62,10 @@ pub fn validate(expression: []const u8) !void {
     if (std.mem.trim(u8, expression, " ").len == 0 or std.mem.indexOfAny(u8, expression, "\t\r\n") != null) return error.InvalidSelection;
     var clauses = std.mem.splitScalar(u8, expression, ',');
     while (clauses.next()) |raw| {
-        const c = std.mem.trim(u8, raw, " ");
+        var c = std.mem.trim(u8, raw, " ");
+        if (c.len > 1 and c[0] == '!') c = std.mem.trim(u8, c[1..], " ");
         if (c.len == 0) return error.InvalidSelection;
+        if (std.ascii.eqlIgnoreCase(c, "ion") or std.ascii.eqlIgnoreCase(c, "artifact")) continue;
         if (std.ascii.eqlIgnoreCase(c, "all") or std.ascii.eqlIgnoreCase(c, "polymer") or std.ascii.eqlIgnoreCase(c, "protein") or
             std.ascii.eqlIgnoreCase(c, "heavy") or std.ascii.eqlIgnoreCase(c, "backbone") or std.ascii.eqlIgnoreCase(c, "sidechain") or
             std.ascii.eqlIgnoreCase(c, "ca") or std.ascii.eqlIgnoreCase(c, "water") or std.ascii.eqlIgnoreCase(c, "hetero") or std.ascii.eqlIgnoreCase(c, "ligand")) continue;
@@ -62,6 +77,27 @@ pub fn validate(expression: []const u8) !void {
         }
         return error.InvalidSelection;
     }
+}
+
+/// Residue names of free monoatomic ions.
+const ion_names = [_][]const u8{
+    "LI", "NA",  "K",   "RB", "CS", "MG", "CA", "SR", "BA", "MN", "MN3", "FE", "FE2", "CO", "3CO", "NI",
+    "CU", "CU1", "ZN",  "CD", "HG", "PB", "AL", "GA", "AG", "AU", "PT",  "YB", "GD",  "SM", "TB",  "LU",
+    "CL", "BR",  "IOD", "F",
+};
+
+/// Common crystallization additives, cryoprotectants and buffer components.
+/// Curated for zinterface; interactions with these are usually artifacts.
+const artifact_names = [_][]const u8{
+    "GOL", "EDO", "PEG", "PGE", "PG4", "1PE", "P6G", "2PE", "PE4", "12P", "15P", "XPE", "PG0", "PGR", "PGO", "MPD",
+    "MRD", "DMS", "ACT", "ACE", "FMT", "EOH", "IPA", "BU3", "HEZ", "SO4", "PO4", "NO3", "SCN", "AZI", "NH4", "TRS",
+    "EPE", "MES", "BME", "DTT", "IMD", "CIT", "FLC", "TAR", "TLA", "MLI", "MLA", "SIN", "BTB", "CXS", "B3P", "MOH",
+    "UNX",
+};
+
+fn inList(name: []const u8, comptime list: []const []const u8) bool {
+    for (list) |candidate| if (std.ascii.eqlIgnoreCase(name, candidate)) return true;
+    return false;
 }
 
 fn isAminoAcid(name: []const u8) bool {
@@ -103,4 +139,12 @@ test "selection conjunction" {
     try std.testing.expect(!matches(water, "ligand"));
     water.residue_name = try model.Field.init("ATP");
     try std.testing.expect(matches(water, "ligand,heavy"));
+    try std.testing.expect(matches(water, "ligand,!artifact,!ion"));
+    water.residue_name = try model.Field.init("GOL");
+    try std.testing.expect(!matches(water, "ligand,!artifact"));
+    water.residue_name = try model.Field.init("ZN");
+    try std.testing.expect(matches(water, "ion"));
+    try std.testing.expect(!matches(atom, "!protein"));
+    try validate("ligand,!artifact, !ion");
+    try std.testing.expectError(error.InvalidSelection, validate("!bogus"));
 }

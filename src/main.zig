@@ -65,9 +65,10 @@ fn usage(program: []const u8) void {
         \\  -V, --version        Show version
         \\
         \\SELECTION:
-        \\  Comma means AND. Clauses: all, polymer, protein, hetero, ligand, water,
-        \\  heavy, backbone, sidechain, ca, chain:ID, name:ATOM, element:EL,
-        \\  resname:RES, resseq:N, icode:CODE.
+        \\  Comma means AND; a leading ! negates a clause. Clauses: all, polymer,
+        \\  protein, hetero, ligand, water, ion, artifact, heavy, backbone,
+        \\  sidechain, ca, chain:ID, name:ATOM, element:EL, resname:RES,
+        \\  resseq:N, icode:CODE.  Example: --select1 ligand,!artifact,!ion
         \\
         \\EXAMPLES:
         \\  {s} --ccd components.cif.gz complex.cif

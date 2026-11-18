@@ -69,10 +69,17 @@ zinterface --types all --set hbond_max_da=3.8 complex.cif
 zinterface --features complex.cif
 ```
 
-Selections are comma-separated conjunctions: `all`, `polymer`, `protein`,
-`hetero`, `ligand`, `water`, `heavy`, `backbone`, `sidechain`, `ca`,
-`chain:ID`, `name:ATOM`, `element:EL`, `resname:RES`, `resseq:N`,
-`icode:CODE`.
+Selections are comma-separated conjunctions, and a leading `!` negates a
+clause. Clauses:
+
+- `all`, `polymer`, `protein`, `hetero`, `ligand`, `water`
+- `ion`: free monoatomic ions
+- `artifact`: common crystallization additives such as GOL, EDO, SO4 and PEG
+- `heavy`, `backbone`, `sidechain`, `ca`
+- `chain:ID`, `name:ATOM`, `element:EL`, `resname:RES`, `resseq:N`,
+  `icode:CODE`
+
+For example, `--select1 ligand,!artifact,!ion` keeps only "real" ligands.
 
 ## Docking poses (SDF)
 
