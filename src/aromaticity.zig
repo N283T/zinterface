@@ -7,12 +7,9 @@ const ccd = @import("ccd.zig");
 const Element = @import("element.zig").Element;
 
 /// Hückel-style aromaticity on 5- and 6-membered rings of a Kekulé
-/// structure. Existing aromatic flags are kept (results are OR-ed in). A 6-ring is aromatic when every atom has a double bond inside
-/// the ring. A 5-ring is aromatic when four atoms have an in-ring double bond
-/// and the fifth is N, O or S (a lone-pair donor). Rings fused to an
-/// aromatic ring are re-examined until nothing changes, which covers
-/// pyridone-like and fused systems drawn with exocyclic double bonds only
-/// partially.
+/// structure (see `ringIsAromatic`). Existing aromatic flags are kept and
+/// results are OR-ed in. Rings are re-examined until nothing changes, so a
+/// ring fused to an already aromatic ring can use the shared aromatic bond.
 pub fn perceive(a: std.mem.Allocator, atoms: []ccd.Atom, bonds: []ccd.Bond) !void {
     const n = atoms.len;
     var adj = try a.alloc(std.ArrayListUnmanaged(u16), n);
@@ -99,32 +96,31 @@ fn bondBetween(bonds: []const ccd.Bond, adj: []const std.ArrayListUnmanaged(u16)
     return null;
 }
 
+/// Hückel test on one ring: every atom must be sp2-like, and the ring's
+/// π-electron count must be 6. An atom with an in-ring double (or already
+/// aromatic) bond gives 1 electron, a ring carbon with an exocyclic double
+/// bond (C=O in uracil or pyridone) gives 0, and a saturated N/O/S gives its
+/// lone pair (2). Any other atom (sp3 carbon) makes the ring non-aromatic.
 fn ringIsAromatic(ring: []const u16, atoms: []const ccd.Atom, bonds: []const ccd.Bond, adj: []const std.ArrayListUnmanaged(u16), aromatic_bond: []const bool) bool {
-    var pi_atoms: usize = 0;
-    var donor: usize = 0;
+    var electrons: usize = 0;
     for (ring, 0..) |u, k| {
         const prev = ring[(k + ring.len - 1) % ring.len];
         const next = ring[(k + 1) % ring.len];
-        const b1 = bonds[bondBetween(bonds, adj, u, prev).?];
-        const b2 = bonds[bondBetween(bonds, adj, u, next).?];
-        const in_ring_pi = b1.order == 2 or b2.order == 2 or aromatic_bond[bondBetween(bonds, adj, u, prev).?] or aromatic_bond[bondBetween(bonds, adj, u, next).?];
-        if (in_ring_pi) {
-            pi_atoms += 1;
+        const k1 = bondBetween(bonds, adj, u, prev).?;
+        const k2 = bondBetween(bonds, adj, u, next).?;
+        if (bonds[k1].order == 2 or bonds[k2].order == 2 or aromatic_bond[k1] or aromatic_bond[k2]) {
+            electrons += 1;
             continue;
         }
-        // Exocyclic C=O on a ring carbon (pyridone) also contributes.
         const el = Element.parse(atoms[u].element.slice());
         var exo_double = false;
         for (adj[u].items) |bk| {
             if (bonds[bk].order == 2) exo_double = true;
         }
-        if (el == .C and exo_double) {
-            pi_atoms += 1;
-            continue;
-        }
-        if (el == .N or el == .O or el == .S) donor += 1 else return false;
+        if (el == .C and exo_double) continue;
+        if (el == .N or el == .O or el == .S) electrons += 2 else return false;
     }
-    return if (ring.len == 6) pi_atoms == 6 or (pi_atoms == 5 and donor == 1) else pi_atoms == 4 and donor == 1;
+    return electrons == 6;
 }
 
 test "pyrrole five-membered ring is aromatic" {
@@ -157,4 +153,33 @@ test "cyclohexene is not aromatic" {
     defer arena.deinit();
     try perceive(arena.allocator(), &atoms, &bonds);
     for (atoms) |at| try std.testing.expect(!at.aromatic);
+}
+
+test "uracil is aromatic, benzoquinone is not" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Uracil ring N1 C2(=O) N3 C4(=O) C5=C6 plus the two exocyclic oxygens.
+    const el = [_][]const u8{ "N", "C", "N", "C", "C", "C", "O", "O" };
+    var atoms: [8]ccd.Atom = undefined;
+    for (&atoms, el) |*at, e| at.* = .{ .name = try model.Field.init(e), .element = try model.Field.init(e) };
+    var bonds = [_]ccd.Bond{
+        .{ .a = 0, .b = 1, .order = 1, .aromatic = false }, .{ .a = 1, .b = 2, .order = 1, .aromatic = false },
+        .{ .a = 2, .b = 3, .order = 1, .aromatic = false }, .{ .a = 3, .b = 4, .order = 1, .aromatic = false },
+        .{ .a = 4, .b = 5, .order = 2, .aromatic = false }, .{ .a = 5, .b = 0, .order = 1, .aromatic = false },
+        .{ .a = 1, .b = 6, .order = 2, .aromatic = false }, .{ .a = 3, .b = 7, .order = 2, .aromatic = false },
+    };
+    try perceive(a, &atoms, &bonds);
+    for (atoms[0..6]) |at| try std.testing.expect(at.aromatic);
+    // p-Benzoquinone: C1(=O) C2=C3 C4(=O) C5=C6 -> 4 pi electrons.
+    var q: [8]ccd.Atom = undefined;
+    for (&q, [_][]const u8{ "C", "C", "C", "C", "C", "C", "O", "O" }) |*at, e| at.* = .{ .name = try model.Field.init(e), .element = try model.Field.init(e) };
+    var qb = [_]ccd.Bond{
+        .{ .a = 0, .b = 1, .order = 1, .aromatic = false }, .{ .a = 1, .b = 2, .order = 2, .aromatic = false },
+        .{ .a = 2, .b = 3, .order = 1, .aromatic = false }, .{ .a = 3, .b = 4, .order = 1, .aromatic = false },
+        .{ .a = 4, .b = 5, .order = 2, .aromatic = false }, .{ .a = 5, .b = 0, .order = 1, .aromatic = false },
+        .{ .a = 0, .b = 6, .order = 2, .aromatic = false }, .{ .a = 3, .b = 7, .order = 2, .aromatic = false },
+    };
+    try perceive(a, &q, &qb);
+    for (q) |at| try std.testing.expect(!at.aromatic);
 }

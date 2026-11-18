@@ -67,7 +67,7 @@ ligands.
 | Phosphate / phosphonate | P with ≥ 2 terminal O. The terminal O are deprotonated. | − |
 | Sulfate / sulfonate | S with ≥ 3 terminal O | − |
 | Basic amine | Non-aromatic N with only single bonds, whose heavy neighbours are all carbons that are neither acyl-like nor aromatic. Covers LYS NZ and aliphatic amines. Quaternary N always qualifies. Peptide backbone N is excluded, so chain breaks do not create artificial N-termini. | + |
-| Histidine | Cationic only when both ND1 and NE2 carry explicit hydrogens | + |
+| Histidine | Cationic only when both ND1 and NE2 carry explicit hydrogens. The CCD's ND1 +1 charge is ignored. | + |
 | Formal charge | Any remaining atom with a nonzero CCD formal charge. Metals and zwitterionic pairs (e.g. nitro) are excluded. | ± |
 
 "Terminal O" means an oxygen whose only heavy neighbour is the central atom.
@@ -110,14 +110,16 @@ those with `--add-types weak_hbond,clash`, or use `--types all`.
   element and running index (`C1`, `C2`, `N1`, …).
 - Bonds and orders come from the file. Formal charges come from `M  CHG`,
   which overrides the atom-block charge field.
-- Aromaticity uses the file's aromatic bonds (type 4) when present.
-  Otherwise a 5- or 6-membered ring of a Kekulé structure is aromatic when:
-  - 6-ring: all six atoms have an in-ring double bond, or five do and the
-    sixth is an N/O/S lone-pair donor; a ring carbon with an exocyclic double
-    bond also counts, as in pyridone.
-  - 5-ring: four atoms have an in-ring double bond and the fifth is N, O or
-    S.
+- Aromaticity uses the file's aromatic bonds (type 4) when present, plus a
+  Hückel test on every 5- or 6-membered ring of the Kekulé structure:
+  - every ring atom must be sp2-like;
+  - the ring's π electrons must total 6. An atom with an in-ring double (or
+    aromatic) bond gives 1; a ring carbon with an exocyclic double bond, as in
+    uracil or pyridone C=O, gives 0; a saturated N, O or S gives its lone pair
+    (2).
 
+  This makes benzene, pyrrole, uracil, guanine and pyridone aromatic, and
+  leaves quinones and cyclohexadienes non-aromatic.
   Fused rings are re-examined until nothing changes.
 
 ## Output

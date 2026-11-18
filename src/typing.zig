@@ -277,6 +277,8 @@ pub fn perceive(allocator: std.mem.Allocator, structure: *const model.Structure,
         const i: u32 = @intCast(ii);
         const q = t.formal_charge[i];
         if (q == 0 or in_group[i] or t.elements[i].isMetal()) continue;
+        // The CCD draws HIS as the cation (ND1 +1); histidine has its own rule.
+        if (isHistidine(atoms[i].residue_name.slice())) continue;
         var zwitter = false;
         for (t.bonded(i)) |nb| {
             const qn = t.formal_charge[nb.atom];
