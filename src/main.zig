@@ -20,6 +20,8 @@ const Config = struct {
     format: Format = .interactions,
     quiet: bool = false,
     strip_hydrogens: bool = false,
+    ligand: ?[]const u8 = null,
+    select1_set: bool = false,
 };
 
 fn printStdout(comptime format: []const u8, args: anytype) void {
@@ -38,6 +40,10 @@ fn usage(program: []const u8) void {
         \\  {s} [OPTIONS] <structure.pdb|structure.cif[.gz]>
         \\
         \\OPTIONS:
+        \\  --ligand PATH        Ligand poses (SDF/MOL, V2000 or V3000, may be gzipped)
+        \\                       placed into the structure one at a time; the
+        \\                       model column then holds the pose number and
+        \\                       --select1 defaults to resname:UNL
         \\  --select1 EXPR       First side (default: ligand)
         \\  --select2 EXPR       Second side (default: polymer)
         \\  --select EXPR        Same selection for both sides (all pairs within it)
@@ -67,8 +73,9 @@ fn usage(program: []const u8) void {
         \\  {s} --ccd components.cif.gz complex.cif
         \\  {s} --select1 resname:ATP --select2 protein complex.cif
         \\  {s} --select1 chain:A --select2 chain:B --residue complex.cif
+        \\  {s} --ligand poses.sdf receptor.pdb
         \\
-    , .{ build_options.version, program, program, program, program });
+    , .{ build_options.version, program, program, program, program, program });
 }
 
 fn fail(comptime format: []const u8, args: anytype) noreturn {
@@ -119,11 +126,13 @@ fn parseArgs(args: []const []const u8, env_ccd: ?[]const u8) ?Config {
             return null;
         } else if (std.mem.eql(u8, arg, "--select1")) {
             config.select1 = needValue(args, &i, arg);
+            config.select1_set = true;
         } else if (std.mem.eql(u8, arg, "--select2")) {
             config.select2 = needValue(args, &i, arg);
         } else if (std.mem.eql(u8, arg, "--select")) {
             config.select1 = needValue(args, &i, arg);
             config.select2 = config.select1;
+            config.select1_set = true;
         } else if (std.mem.eql(u8, arg, "--types")) {
             config.kinds = .initEmpty();
             parseKinds(needValue(args, &i, arg), &config.kinds);
@@ -146,6 +155,8 @@ fn parseArgs(args: []const []const u8, env_ccd: ?[]const u8) ?Config {
             if (config.model == 0) fail("model must be >= 1", .{});
         } else if (std.mem.eql(u8, arg, "-o") or std.mem.eql(u8, arg, "--output")) {
             config.output = needValue(args, &i, arg);
+        } else if (std.mem.eql(u8, arg, "--ligand")) {
+            config.ligand = needValue(args, &i, arg);
         } else if (std.mem.eql(u8, arg, "--no-hydrogens")) {
             config.strip_hydrogens = true;
         } else if (std.mem.eql(u8, arg, "-q") or std.mem.eql(u8, arg, "--quiet")) {
@@ -164,10 +175,43 @@ fn parseArgs(args: []const []const u8, env_ccd: ?[]const u8) ?Config {
         config.ccd_paths[0] = p;
         config.n_ccd = 1;
     };
+    if (config.ligand != null and !config.select1_set) config.select1 = "resname:" ++ zi.sdf.residue_name;
     zi.selection.validate(config.select1) catch fail("invalid selection '{s}'", .{config.select1});
     zi.selection.validate(config.select2) catch fail("invalid selection '{s}'", .{config.select2});
     return config;
 }
+
+const Emitter = struct {
+    allocator: std.mem.Allocator,
+    config: *const Config,
+    writer: *std.Io.Writer,
+    first: bool = true,
+    any1: bool = false,
+    any2: bool = false,
+
+    fn emit(self: *Emitter, analysis: *zi.analysis.Analysis) !void {
+        const config = self.config;
+        if (!config.quiet) for (analysis.untemplated) |name| {
+            if (config.ligand != null and std.mem.eql(u8, name, zi.sdf.residue_name)) continue;
+            if (!self.first) break;
+            std.debug.print("Warning: no CCD template for '{s}'; bonds and chemistry perceived from geometry\n", .{name});
+        };
+        defer self.first = false;
+        if (config.format == .features) {
+            return zi.output.writeFeatures(self.writer, &analysis.structure, &analysis.topo, &analysis.features, self.first);
+        }
+        for (analysis.structure.atoms.items) |a| {
+            self.any1 = self.any1 or zi.selection.matches(a, config.select1);
+            self.any2 = self.any2 or zi.selection.matches(a, config.select2);
+        }
+        var records = try analysis.detect(config.select1, config.select2, config.params, config.kinds);
+        defer records.deinit(self.allocator);
+        switch (config.format) {
+            .residue => try zi.output.writeResidueFingerprint(self.allocator, self.writer, &analysis.structure, &analysis.topo, records.items, self.first),
+            else => try zi.output.writeInteractions(self.writer, &analysis.structure, records.items, self.first),
+        }
+    }
+};
 
 fn run(allocator: std.mem.Allocator, config: Config) !void {
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -184,12 +228,7 @@ fn run(allocator: std.mem.Allocator, config: Config) !void {
     }
     var ccd_views: [max_ccd_paths][]const u8 = undefined;
     for (ccd_texts[0..n_texts], 0..) |t, k| ccd_views[k] = t;
-
-    var analysis = try zi.analysis.fromSource(allocator, source, format, .{ .model = config.model, .strip_hydrogens = config.strip_hydrogens }, ccd_views[0..n_texts]);
-    defer analysis.deinit();
-    if (!config.quiet) for (analysis.untemplated) |name| {
-        std.debug.print("Warning: no CCD template for '{s}'; bonds and chemistry perceived from geometry\n", .{name});
-    };
+    const options = zi.analysis.Options{ .model = config.model, .strip_hydrogens = config.strip_hydrogens };
 
     var buffer: [64 * 1024]u8 = undefined;
     var file: ?std.Io.File = null;
@@ -198,30 +237,34 @@ fn run(allocator: std.mem.Allocator, config: Config) !void {
         file = try std.Io.Dir.cwd().createFile(io, path, .{});
         break :blk file.?.writer(io, &buffer);
     } else std.Io.File.stdout().writer(io, &buffer);
+    var emitter = Emitter{ .allocator = allocator, .config = &config, .writer = &writer.interface };
 
-    if (config.format == .features) {
-        try zi.output.writeFeatures(&writer.interface, &analysis.structure, &analysis.topo, &analysis.features);
-        try writer.interface.flush();
-        return;
-    }
-    if (!config.quiet) {
-        var any1 = false;
-        var any2 = false;
-        for (analysis.structure.atoms.items) |a| {
-            any1 = any1 or zi.selection.matches(a, config.select1);
-            any2 = any2 or zi.selection.matches(a, config.select2);
+    if (config.ligand) |ligand_path| {
+        var base = try zi.analysis.loadStructure(allocator, source, format, options);
+        defer base.deinit(allocator);
+        const sdf_text = try zi.gzip.readFile(allocator, ligand_path, zi.gzip.default_max_size);
+        defer allocator.free(sdf_text);
+        var poses = try zi.sdf.parse(allocator, sdf_text);
+        defer poses.deinit();
+        var dict = try zi.analysis.prepareDictionary(allocator, &base, ccd_views[0..n_texts]);
+        defer dict.deinit();
+        for (poses.molecules, 1..) |*mol, pose| {
+            try dict.map.put(dict.arena.allocator(), zi.sdf.residue_name, mol.component);
+            const s = try zi.analysis.withMolecule(allocator, &base, mol, @intCast(pose), config.strip_hydrogens);
+            var analysis = try zi.analysis.Analysis.init(allocator, s, &dict);
+            defer analysis.deinit();
+            try emitter.emit(&analysis);
         }
-        if (!any1) std.debug.print("Warning: --select1 '{s}' matched no atoms\n", .{config.select1});
-        if (!any2) std.debug.print("Warning: --select2 '{s}' matched no atoms\n", .{config.select2});
-    }
-
-    var records = try analysis.detect(config.select1, config.select2, config.params, config.kinds);
-    defer records.deinit(allocator);
-    switch (config.format) {
-        .residue => try zi.output.writeResidueFingerprint(allocator, &writer.interface, &analysis.structure, &analysis.topo, records.items),
-        else => try zi.output.writeInteractions(&writer.interface, &analysis.structure, records.items),
+    } else {
+        var analysis = try zi.analysis.fromSource(allocator, source, format, options, ccd_views[0..n_texts]);
+        defer analysis.deinit();
+        try emitter.emit(&analysis);
     }
     try writer.interface.flush();
+    if (!config.quiet and config.format != .features) {
+        if (!emitter.any1) std.debug.print("Warning: --select1 '{s}' matched no atoms\n", .{config.select1});
+        if (!emitter.any2) std.debug.print("Warning: --select2 '{s}' matched no atoms\n", .{config.select2});
+    }
 }
 
 pub fn main(init: std.process.Init) void {

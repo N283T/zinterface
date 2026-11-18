@@ -32,6 +32,9 @@ the current defaults.
 4. **Hydrogen counts.**
    - If a residue contains any hydrogen, the explicit hydrogens are used.
    - Otherwise the template-implied count is used.
+   - A template that has no hydrogens at all (e.g. an SDF pose drawn without
+     H) gets implicit hydrogens from valence: C 4, N 3 + q, O/S 2 + q, minus
+     the sum of bond orders, with aromatic bonds counting 1.5.
    - Residues without a template fall back to `valence − Σ bond orders`.
 5. **Typing** at pH 7. See below.
 6. **Detection** between `--select1` (side 1) and `--select2` (side 2):
@@ -98,6 +101,22 @@ bond, which excludes amides, anilines, amidines and similar.
 
 Default types are all of the above except `weak_hbond` and `clash`. Enable
 those with `--add-types weak_hbond,clash`, or use `--types all`.
+
+## Ligand poses (`--ligand`)
+
+- Each SDF/MOL record becomes a component named `UNL`. Atoms are named by
+  element and running index (`C1`, `C2`, `N1`, …).
+- Bonds and orders come from the file. Formal charges come from `M  CHG`,
+  which overrides the atom-block charge field.
+- Aromaticity uses the file's aromatic bonds (type 4) when present.
+  Otherwise a 5- or 6-membered ring of a Kekulé structure is aromatic when:
+  - 6-ring: all six atoms have an in-ring double bond, or five do and the
+    sixth is an N/O/S lone-pair donor; a ring carbon with an exocyclic double
+    bond also counts, as in pyridone.
+  - 5-ring: four atoms have an in-ring double bond and the fifth is N, O or
+    S.
+
+  Fused rings are re-examined until nothing changes.
 
 ## Output
 

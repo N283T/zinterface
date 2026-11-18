@@ -31,8 +31,8 @@ fn writeResidue(writer: *std.Io.Writer, a: model.Atom) !void {
     try writer.print("{s}\t{d}\t{s}\t{s}", .{ dot(a.chain.slice()), a.residue_seq, dot(a.insertion.slice()), a.residue_name.slice() });
 }
 
-pub fn writeInteractions(writer: *std.Io.Writer, structure: *const model.Structure, records: []const Record) !void {
-    try writer.writeAll(interaction_header);
+pub fn writeInteractions(writer: *std.Io.Writer, structure: *const model.Structure, records: []const Record, header: bool) !void {
+    if (header) try writer.writeAll(interaction_header);
     for (records) |r| {
         const a = structure.atoms.items[r.atoms1[0]];
         const b = structure.atoms.items[r.atoms2[0]];
@@ -62,7 +62,7 @@ const ResiduePairValue = struct { count: u32, min_distance: f64, atom1: u32, ato
 
 /// One row per (interaction type, residue 1, residue 2) with the record count
 /// and the shortest reported distance.
-pub fn writeResidueFingerprint(allocator: std.mem.Allocator, writer: *std.Io.Writer, structure: *const model.Structure, t: *const Topology, records: []const Record) !void {
+pub fn writeResidueFingerprint(allocator: std.mem.Allocator, writer: *std.Io.Writer, structure: *const model.Structure, t: *const Topology, records: []const Record, header: bool) !void {
     var map = std.AutoArrayHashMapUnmanaged(ResiduePairKey, ResiduePairValue).empty;
     defer map.deinit(allocator);
     for (records) |r| {
@@ -74,7 +74,7 @@ pub fn writeResidueFingerprint(allocator: std.mem.Allocator, writer: *std.Io.Wri
         entry.value_ptr.count += 1;
         entry.value_ptr.min_distance = @min(entry.value_ptr.min_distance, r.distance);
     }
-    try writer.writeAll("interaction\tmodel\tchain1\tresseq1\ticode1\tresname1\tchain2\tresseq2\ticode2\tresname2\tcount\tmin_distance_A\n");
+    if (header) try writer.writeAll("interaction\tmodel\tchain1\tresseq1\ticode1\tresname1\tchain2\tresseq2\ticode2\tresname2\tcount\tmin_distance_A\n");
     var it = map.iterator();
     while (it.next()) |e| {
         const a = structure.atoms.items[e.value_ptr.atom1];
@@ -88,8 +88,8 @@ pub fn writeResidueFingerprint(allocator: std.mem.Allocator, writer: *std.Io.Wri
 }
 
 /// Per-atom chemical typing, for inspection and debugging.
-pub fn writeFeatures(writer: *std.Io.Writer, structure: *const model.Structure, t: *const Topology, f: *const typing.Features) !void {
-    try writer.writeAll("index\tchain\tresseq\ticode\tresname\tatom\telement\ttemplated\th_count\tdonor\tacceptor\thydrophobic\taromatic\tcation\tanion\thalogen_donor\tmetal\n");
+pub fn writeFeatures(writer: *std.Io.Writer, structure: *const model.Structure, t: *const Topology, f: *const typing.Features, header: bool) !void {
+    if (header) try writer.writeAll("index\tchain\tresseq\ticode\tresname\tatom\telement\ttemplated\th_count\tdonor\tacceptor\thydrophobic\taromatic\tcation\tanion\thalogen_donor\tmetal\n");
     for (structure.atoms.items, 0..) |a, i| {
         const fl = f.flags[i];
         const res = t.residues[t.residue_of[i]];

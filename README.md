@@ -74,6 +74,24 @@ Selections are comma-separated conjunctions: `all`, `polymer`, `protein`,
 `chain:ID`, `name:ATOM`, `element:EL`, `resname:RES`, `resseq:N`,
 `icode:CODE`.
 
+## Docking poses (SDF)
+
+```sh
+zinterface --ligand poses.sdf receptor.pdb > poses.tsv
+```
+
+`--ligand` reads SDF or MOL files (V2000 or V3000, optionally gzipped). Each
+record is placed into the receptor in turn as residue `UNL`, chain `L`, and
+analysed against `--select2` (default `polymer`). The `model` column then
+holds the 1-based pose number. Ligand chemistry comes from the file's bond
+orders and charges, so no CCD is needed:
+
+- `M  CHG` and atom-block charges are honoured.
+- Aromaticity is read from aromatic bonds, or perceived from a Kekulé
+  structure.
+- When the record has no hydrogens, implicit hydrogens are derived from
+  valence.
+
 ## Output
 
 ```text

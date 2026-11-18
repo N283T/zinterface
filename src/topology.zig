@@ -320,7 +320,11 @@ pub fn build(allocator: std.mem.Allocator, structure: *model.Structure, dict: *c
                 }
                 h_count[ai] = c;
             } else if (res.component != null and template_atom[ai] != null) {
-                h_count[ai] = templateHydrogens(res.component.?, template_atom[ai].?);
+                const comp = res.component.?;
+                h_count[ai] = if (componentHasHydrogens(comp))
+                    templateHydrogens(comp, template_atom[ai].?)
+                else
+                    implicitHydrogens(comp, template_atom[ai].?);
             } else {
                 h_count[ai] = estimateHydrogens(elements[ai], neighbors[offsets[ai]..offsets[ai + 1]], elements);
             }
@@ -379,6 +383,33 @@ fn templateHydrogens(comp: *const ccd.Component, ti: u16) u8 {
         if (Element.parse(comp.atoms[other].element.slice()) == .H) c += 1;
     }
     return c;
+}
+
+fn componentHasHydrogens(comp: *const ccd.Component) bool {
+    for (comp.atoms) |a| if (Element.parse(a.element.slice()) == .H) return true;
+    return false;
+}
+
+/// Implicit hydrogens for a hydrogen-free template (e.g. an SDF pose without
+/// H): standard valence adjusted by formal charge, minus bond-order sum.
+/// Aromatic bonds count 1.5 so that aromatic C (two aromatic bonds) and
+/// pyridine-type N get no hydrogen.
+fn implicitHydrogens(comp: *const ccd.Component, ti: u16) u8 {
+    const el = Element.parse(comp.atoms[ti].element.slice());
+    const q: i32 = comp.atoms[ti].charge;
+    const valence: i32 = switch (el) {
+        .C => 4,
+        .N => 3 + q,
+        .O, .S => 2 + q,
+        else => return 0,
+    };
+    var used2: i32 = 0; // twice the bond-order sum
+    for (comp.bonds) |b| {
+        if (b.a != ti and b.b != ti) continue;
+        used2 += if (b.aromatic and b.order == 1) 3 else 2 * @as(i32, b.order);
+    }
+    const used = @divFloor(used2 + 1, 2);
+    return @intCast(@max(0, valence - used));
 }
 
 /// Rough implicit-hydrogen estimate for atoms without a template: standard

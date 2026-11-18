@@ -243,3 +243,55 @@ test "peptide bond perception and covalent exclusion" {
     defer recs.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), recs.items.len);
 }
+
+test "SDF poses: hydrogen-free acetate pose forms a salt bridge with lysine" {
+    const allocator = std.testing.allocator;
+    const receptor = [_]A{
+        .{ .name = "CE", .res = "LYS", .chain = 'A', .seq = 1, .x = -1.5, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "NZ", .res = "LYS", .chain = 'A', .seq = 1, .x = 0, .y = 0, .z = 0, .el = "N" },
+    };
+    const text = try pdb(allocator, &receptor);
+    defer allocator.free(text);
+    var base = try zi.analysis.loadStructure(allocator, text, .pdb, .{});
+    defer base.deinit(allocator);
+    // Acetate drawn neutral (no charges, no H); pose 2 is far away.
+    const mol =
+        \\acetate
+        \\
+        \\
+        \\  4  3  0  0  0  0  0  0  0  0999 V2000
+        \\    4.5000    0.0000    0.0000 C   0  0
+        \\    3.0000    0.0000    0.0000 C   0  0
+        \\    2.4000    1.0500    0.0000 O   0  0
+        \\    2.4000   -1.0500    0.0000 O   0  0
+        \\  1  2  1  0
+        \\  2  3  2  0
+        \\  2  4  1  0
+        \\M  END
+        \\$$$$
+    ;
+    const two = mol ++ "\n" ++ mol;
+    var poses = try zi.sdf.parse(allocator, two);
+    defer poses.deinit();
+    try std.testing.expectEqual(@as(usize, 2), poses.molecules.len);
+    // Shift the second pose far away.
+    for (poses.molecules[1].coords) |*c| c[2] += 30;
+    var dict = try zi.analysis.prepareDictionary(allocator, &base, &.{});
+    defer dict.deinit();
+    var found = [_]bool{ false, false };
+    for (poses.molecules, 1..) |*m, pose| {
+        try dict.map.put(dict.arena.allocator(), zi.sdf.residue_name, m.component);
+        const s = try zi.analysis.withMolecule(allocator, &base, m, @intCast(pose), false);
+        var an = try zi.analysis.Analysis.init(allocator, s, &dict);
+        defer an.deinit();
+        var recs = try an.detect("resname:UNL", "polymer", .{}, all());
+        defer recs.deinit(allocator);
+        if (find(recs.items, .ionic)) |r| {
+            found[pose - 1] = true;
+            try std.testing.expectEqual(zi.interactions.Detail.cation2, r.detail);
+            try std.testing.expectEqual(@as(u32, @intCast(pose)), an.structure.atoms.items[r.atoms1[0]].model);
+        }
+    }
+    try std.testing.expect(found[0]);
+    try std.testing.expect(!found[1]);
+}
