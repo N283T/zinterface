@@ -11,6 +11,7 @@ pub const topology = @import("topology.zig");
 pub const typing = @import("typing.zig");
 pub const interactions = @import("interactions.zig");
 pub const output = @import("output.zig");
+pub const analysis = @import("analysis.zig");
 
 test {
     @import("std").testing.refAllDecls(@This());

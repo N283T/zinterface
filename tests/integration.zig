@@ -1,0 +1,245 @@
+//! Synthetic-geometry tests: each case places a few template residues so
+//! that exactly one interaction type is expected.
+
+const std = @import("std");
+const zi = @import("zinterface");
+const Kind = zi.interactions.Kind;
+
+const A = struct {
+    name: []const u8,
+    res: []const u8,
+    chain: u8,
+    seq: i32,
+    x: f64,
+    y: f64,
+    z: f64,
+    el: []const u8,
+    het: bool = false,
+};
+
+fn pdb(allocator: std.mem.Allocator, atoms: []const A) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    for (atoms, 1..) |a, serial| {
+        var name_buf: [4]u8 = .{ ' ', ' ', ' ', ' ' };
+        if (a.name.len >= 4 or a.el.len == 2) @memcpy(name_buf[0..a.name.len], a.name) else @memcpy(name_buf[1 .. 1 + a.name.len], a.name);
+        try out.writer.print("{s}{d:>5} {s} {s:>3} {c}{d:>4}    {d:>8.3}{d:>8.3}{d:>8.3}  1.00  0.00          {s:>2}\n", .{
+            if (a.het) "HETATM" else "ATOM  ", serial, name_buf, a.res, a.chain, @as(u32, @intCast(a.seq)), a.x, a.y, a.z, a.el,
+        });
+    }
+    return out.toOwnedSlice();
+}
+
+fn analyze(atoms: []const A) !zi.analysis.Analysis {
+    const text = try pdb(std.testing.allocator, atoms);
+    defer std.testing.allocator.free(text);
+    return zi.analysis.fromSource(std.testing.allocator, text, .pdb, 1, &.{});
+}
+
+fn count(records: []const zi.interactions.Record, kind: Kind) usize {
+    var n: usize = 0;
+    for (records) |r| {
+        if (r.kind == kind) n += 1;
+    }
+    return n;
+}
+
+fn find(records: []const zi.interactions.Record, kind: Kind) ?zi.interactions.Record {
+    for (records) |r| if (r.kind == kind) return r;
+    return null;
+}
+
+fn hexagon(names: [6][]const u8, res: []const u8, chain: u8, seq: i32, center: [3]f64, u: [3]f64, v: [3]f64, out: []A) void {
+    for (0..6) |k| {
+        const t = @as(f64, @floatFromInt(k)) * std.math.pi / 3.0;
+        const c = 1.39 * @cos(t);
+        const s = 1.39 * @sin(t);
+        out[k] = .{ .name = names[k], .res = res, .chain = chain, .seq = seq, .x = center[0] + c * u[0] + s * v[0], .y = center[1] + c * u[1] + s * v[1], .z = center[2] + c * u[2] + s * v[2], .el = "C" };
+    }
+}
+
+const phe_ring = [6][]const u8{ "CG", "CD1", "CE1", "CZ", "CE2", "CD2" };
+
+fn all() zi.interactions.KindSet {
+    return zi.interactions.KindSet.initFull();
+}
+
+test "salt bridge between lysine and aspartate" {
+    const atoms = [_]A{
+        .{ .name = "CE", .res = "LYS", .chain = 'A', .seq = 1, .x = 0, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "NZ", .res = "LYS", .chain = 'A', .seq = 1, .x = 1.5, .y = 0, .z = 0, .el = "N" },
+        .{ .name = "CB", .res = "ASP", .chain = 'B', .seq = 1, .x = 8.0, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "CG", .res = "ASP", .chain = 'B', .seq = 1, .x = 6.5, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "OD1", .res = "ASP", .chain = 'B', .seq = 1, .x = 5.8, .y = 1.0, .z = 0, .el = "O" },
+        .{ .name = "OD2", .res = "ASP", .chain = 'B', .seq = 1, .x = 5.8, .y = -1.0, .z = 0, .el = "O" },
+    };
+    var an = try analyze(&atoms);
+    defer an.deinit();
+    var recs = try an.detect("chain:A", "chain:B", .{}, all());
+    defer recs.deinit(std.testing.allocator);
+    const r = find(recs.items, .ionic) orelse return error.TestExpectedIonic;
+    try std.testing.expectEqual(zi.interactions.Detail.cation1, r.detail);
+    try std.testing.expectApproxEqAbs(@as(f64, 4.3), r.distance, 1e-6);
+    try std.testing.expectEqual(@as(usize, 0), count(recs.items, .hbond));
+    // The aspartate oxygens are deprotonated acceptors, not donors.
+    const od2 = 5;
+    try std.testing.expect(!an.features.flags[od2].donor);
+    try std.testing.expect(an.features.flags[od2].anion);
+}
+
+test "parallel and T-shaped pi stacking" {
+    var atoms: [14]A = undefined;
+    hexagon(phe_ring, "PHE", 'A', 1, .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }, atoms[0..6]);
+    atoms[6] = .{ .name = "CB", .res = "PHE", .chain = 'A', .seq = 1, .x = -2.9, .y = 0, .z = 0, .el = "C" };
+    hexagon(phe_ring, "PHE", 'B', 1, .{ 0.5, 0, 3.7 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }, atoms[7..13]);
+    atoms[13] = .{ .name = "CB", .res = "PHE", .chain = 'B', .seq = 1, .x = -2.4, .y = 0, .z = 3.7, .el = "C" };
+    {
+        var an = try analyze(&atoms);
+        defer an.deinit();
+        try std.testing.expectEqual(@as(usize, 2), an.features.rings.len);
+        var recs = try an.detect("chain:A", "chain:B", .{}, all());
+        defer recs.deinit(std.testing.allocator);
+        const r = find(recs.items, .pi_stacking) orelse return error.TestExpectedStacking;
+        try std.testing.expectEqual(zi.interactions.Detail.parallel, r.detail);
+        try std.testing.expectApproxEqAbs(@as(f64, 0.5), r.offset.?, 1e-6);
+    }
+    // Rotate ring B into the xz plane above ring A: edge-to-face.
+    hexagon(phe_ring, "PHE", 'B', 1, .{ 0, 0, 5.0 }, .{ 1, 0, 0 }, .{ 0, 0, 1 }, atoms[7..13]);
+    atoms[13] = .{ .name = "CB", .res = "PHE", .chain = 'B', .seq = 1, .x = -2.9, .y = 0, .z = 5.0, .el = "C" };
+    {
+        var an = try analyze(&atoms);
+        defer an.deinit();
+        var recs = try an.detect("chain:A", "chain:B", .{}, all());
+        defer recs.deinit(std.testing.allocator);
+        const r = find(recs.items, .pi_stacking) orelse return error.TestExpectedStacking;
+        try std.testing.expectEqual(zi.interactions.Detail.tshaped, r.detail);
+        try std.testing.expectApproxEqAbs(@as(f64, 90), r.angle.?, 1e-6);
+    }
+}
+
+test "cation-pi from lysine above a phenylalanine ring" {
+    var atoms: [9]A = undefined;
+    hexagon(phe_ring, "PHE", 'A', 1, .{ 0, 0, 0 }, .{ 1, 0, 0 }, .{ 0, 1, 0 }, atoms[0..6]);
+    atoms[6] = .{ .name = "CB", .res = "PHE", .chain = 'A', .seq = 1, .x = -2.9, .y = 0, .z = 0, .el = "C" };
+    atoms[7] = .{ .name = "NZ", .res = "LYS", .chain = 'B', .seq = 1, .x = 0.3, .y = 0, .z = 4.0, .el = "N" };
+    atoms[8] = .{ .name = "CE", .res = "LYS", .chain = 'B', .seq = 1, .x = 0.3, .y = 0, .z = 5.5, .el = "C" };
+    var an = try analyze(&atoms);
+    defer an.deinit();
+    var recs = try an.detect("chain:A", "chain:B", .{}, all());
+    defer recs.deinit(std.testing.allocator);
+    const r = find(recs.items, .cation_pi) orelse return error.TestExpectedCationPi;
+    try std.testing.expectEqual(zi.interactions.Detail.cation2, r.detail);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.3), r.offset.?, 1e-6);
+}
+
+test "hydrogen bond with and without explicit hydrogen" {
+    var atoms = [_]A{
+        .{ .name = "CB", .res = "SER", .chain = 'A', .seq = 1, .x = -0.5, .y = 1.35, .z = 0, .el = "C" },
+        .{ .name = "OG", .res = "SER", .chain = 'A', .seq = 1, .x = 0, .y = 0, .z = 0, .el = "O" },
+        .{ .name = "HG", .res = "SER", .chain = 'A', .seq = 1, .x = 0.96, .y = 0, .z = 0, .el = "H" },
+        .{ .name = "OD1", .res = "ASN", .chain = 'B', .seq = 1, .x = 2.8, .y = 0, .z = 0, .el = "O" },
+        .{ .name = "CG", .res = "ASN", .chain = 'B', .seq = 1, .x = 4.0, .y = 0.3, .z = 0, .el = "C" },
+        .{ .name = "ND2", .res = "ASN", .chain = 'B', .seq = 1, .x = 4.6, .y = 1.4, .z = 0, .el = "N" },
+        .{ .name = "CB", .res = "ASN", .chain = 'B', .seq = 1, .x = 4.9, .y = -0.9, .z = 0, .el = "C" },
+    };
+    {
+        var an = try analyze(&atoms);
+        defer an.deinit();
+        var recs = try an.detect("chain:A", "chain:B", .{}, all());
+        defer recs.deinit(std.testing.allocator);
+        try std.testing.expectEqual(@as(usize, 1), count(recs.items, .hbond));
+        const r = find(recs.items, .hbond).?;
+        try std.testing.expectEqual(zi.interactions.Detail.donor1, r.detail);
+        try std.testing.expectApproxEqAbs(@as(f64, 180), r.angle.?, 1e-6);
+    }
+    // Hydrogen bent away: D-H...A below 120 degrees rejects the bond.
+    atoms[2].x = 0;
+    atoms[2].y = -0.96;
+    {
+        var an = try analyze(&atoms);
+        defer an.deinit();
+        var recs = try an.detect("chain:A", "chain:B", .{}, all());
+        defer recs.deinit(std.testing.allocator);
+        try std.testing.expectEqual(@as(usize, 0), count(recs.items, .hbond));
+    }
+    // No hydrogens in the residue: distance plus antecedent-angle criterion.
+    {
+        var an = try analyze(&.{ atoms[0], atoms[1], atoms[3], atoms[4], atoms[5], atoms[6] });
+        defer an.deinit();
+        var recs = try an.detect("chain:A", "chain:B", .{}, all());
+        defer recs.deinit(std.testing.allocator);
+        const r = find(recs.items, .hbond) orelse return error.TestExpectedHbond;
+        try std.testing.expect(r.angle == null);
+    }
+}
+
+test "zinc coordination by cysteine" {
+    const atoms = [_]A{
+        .{ .name = "CB", .res = "CYS", .chain = 'A', .seq = 1, .x = -1.8, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "SG", .res = "CYS", .chain = 'A', .seq = 1, .x = 0, .y = 0, .z = 0, .el = "S" },
+        .{ .name = "ZN", .res = "ZN", .chain = 'B', .seq = 1, .x = 2.3, .y = 0, .z = 0, .el = "ZN", .het = true },
+    };
+    var an = try analyze(&atoms);
+    defer an.deinit();
+    var recs = try an.detect("ligand", "polymer", .{}, all());
+    defer recs.deinit(std.testing.allocator);
+    const r = find(recs.items, .metal) orelse return error.TestExpectedMetal;
+    try std.testing.expectEqual(zi.interactions.Detail.metal1, r.detail);
+    try std.testing.expectEqual(@as(usize, 0), count(recs.items, .clash));
+}
+
+test "halogen bond from an untemplated chlorinated ligand" {
+    const atoms = [_]A{
+        .{ .name = "C1", .res = "LIG", .chain = 'L', .seq = 1, .x = -1.75, .y = 0, .z = 0, .el = "C", .het = true },
+        .{ .name = "CL1", .res = "LIG", .chain = 'L', .seq = 1, .x = 0, .y = 0, .z = 0, .el = "CL", .het = true },
+        .{ .name = "O", .res = "GLY", .chain = 'A', .seq = 1, .x = 3.1, .y = 0, .z = 0, .el = "O" },
+        .{ .name = "C", .res = "GLY", .chain = 'A', .seq = 1, .x = 3.715, .y = 1.065, .z = 0, .el = "C" },
+    };
+    var an = try analyze(&atoms);
+    defer an.deinit();
+    try std.testing.expectEqual(@as(usize, 1), an.untemplated.len);
+    var recs = try an.detect("ligand", "polymer", .{}, all());
+    defer recs.deinit(std.testing.allocator);
+    const r = find(recs.items, .halogen_bond) orelse return error.TestExpectedHalogen;
+    try std.testing.expectEqual(zi.interactions.Detail.donor1, r.detail);
+    try std.testing.expectApproxEqAbs(@as(f64, 180), r.angle.?, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 120), r.angle2.?, 0.5);
+}
+
+test "water bridge between two chains" {
+    const atoms = [_]A{
+        .{ .name = "CB", .res = "SER", .chain = 'A', .seq = 1, .x = -1.4, .y = -0.3, .z = 0, .el = "C" },
+        .{ .name = "OG", .res = "SER", .chain = 'A', .seq = 1, .x = 0, .y = 0, .z = 0, .el = "O" },
+        .{ .name = "O", .res = "HOH", .chain = 'W', .seq = 1, .x = 1.8, .y = 2.1, .z = 0, .el = "O", .het = true },
+        .{ .name = "OG", .res = "SER", .chain = 'B', .seq = 1, .x = 4.4, .y = 1.6, .z = 0, .el = "O" },
+        .{ .name = "CB", .res = "SER", .chain = 'B', .seq = 1, .x = 5.7, .y = 2.3, .z = 0, .el = "C" },
+    };
+    var an = try analyze(&atoms);
+    defer an.deinit();
+    var recs = try an.detect("chain:A", "chain:B", .{}, all());
+    defer recs.deinit(std.testing.allocator);
+    const r = find(recs.items, .water_bridge) orelse return error.TestExpectedWaterBridge;
+    try std.testing.expectEqual(@as(?u32, 2), r.water);
+    try std.testing.expectEqual(@as(usize, 0), count(recs.items, .hbond));
+}
+
+test "peptide bond perception and covalent exclusion" {
+    const atoms = [_]A{
+        .{ .name = "N", .res = "ALA", .chain = 'A', .seq = 1, .x = 0, .y = 0, .z = 0, .el = "N" },
+        .{ .name = "CA", .res = "ALA", .chain = 'A', .seq = 1, .x = 1.46, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "C", .res = "ALA", .chain = 'A', .seq = 1, .x = 2.0, .y = 1.42, .z = 0, .el = "C" },
+        .{ .name = "O", .res = "ALA", .chain = 'A', .seq = 1, .x = 1.25, .y = 2.4, .z = 0, .el = "O" },
+        .{ .name = "N", .res = "GLY", .chain = 'A', .seq = 2, .x = 3.33, .y = 1.55, .z = 0, .el = "N" },
+        .{ .name = "CA", .res = "GLY", .chain = 'A', .seq = 2, .x = 3.95, .y = 2.86, .z = 0, .el = "C" },
+    };
+    var an = try analyze(&atoms);
+    defer an.deinit();
+    try std.testing.expect(an.topo.isBonded(2, 4));
+    try std.testing.expect(an.topo.withinBonds(3, 5, 3));
+    // The amide N of the second residue is not basic and has one hydrogen.
+    try std.testing.expect(!an.features.flags[4].cation);
+    try std.testing.expectEqual(@as(u8, 1), an.features.h_count[4]);
+    var recs = try an.detect("all", "all", .{}, all());
+    defer recs.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 0), recs.items.len);
+}

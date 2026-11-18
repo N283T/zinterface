@@ -32,6 +32,15 @@ pub fn build(b: *std.Build) void {
     run_step.dependOn(&run_cmd.step);
 
     const tests = b.addTest(.{ .root_module = mod });
-    const test_step = b.step("test", "Run unit tests");
+    const integration_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/integration.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "zinterface", .module = mod }},
+        }),
+    });
+    const test_step = b.step("test", "Run unit and integration tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+    test_step.dependOn(&b.addRunArtifact(integration_tests).step);
 }

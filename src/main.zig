@@ -170,47 +170,22 @@ fn run(allocator: std.mem.Allocator, config: Config) !void {
     const source = try zi.gzip.readFile(allocator, config.input, zi.gzip.default_max_size);
     defer allocator.free(source);
     const format = try zi.parser.detectFormat(config.input, source);
-    var structure = try zi.parser.parse(allocator, source, format, config.model);
-    defer structure.deinit(allocator);
 
-    var dict = try zi.ccd.Dictionary.initStandard(allocator);
-    defer dict.deinit();
-    // Load only the components this structure needs from user CCD files.
-    var wanted = std.StringHashMapUnmanaged(void).empty;
-    defer wanted.deinit(allocator);
-    for (structure.atoms.items) |*a| {
-        const name = a.residue_name.slice();
-        if (dict.get(name) == null and !wanted.contains(name)) try wanted.put(allocator, name, {});
+    var ccd_texts: [max_ccd_paths][]u8 = undefined;
+    var n_texts: usize = 0;
+    defer for (ccd_texts[0..n_texts]) |t| allocator.free(t);
+    for (config.ccd_paths[0..config.n_ccd]) |path| {
+        ccd_texts[n_texts] = try zi.gzip.readFile(allocator, path, 4 * 1024 * 1024 * 1024);
+        n_texts += 1;
     }
-    if (wanted.count() > 0) {
-        for (config.ccd_paths[0..config.n_ccd]) |path| {
-            const text = try zi.gzip.readFile(allocator, path, 4 * 1024 * 1024 * 1024);
-            defer allocator.free(text);
-            _ = try dict.load(text, &wanted);
-        }
-    }
-    if (!config.quiet) {
-        var it = wanted.keyIterator();
-        while (it.next()) |k| {
-            if (dict.get(k.*) == null)
-                std.debug.print("Warning: no CCD template for '{s}'; bonds and chemistry perceived from geometry\n", .{k.*});
-        }
-    }
+    var ccd_views: [max_ccd_paths][]const u8 = undefined;
+    for (ccd_texts[0..n_texts], 0..) |t, k| ccd_views[k] = t;
 
-    var topo = try zi.topology.build(allocator, &structure, &dict);
-    defer topo.deinit();
-    var features = try zi.typing.perceive(allocator, &structure, &topo);
-    defer features.deinit();
-
-    const n = structure.atoms.items.len;
-    const in1 = try allocator.alloc(bool, n);
-    defer allocator.free(in1);
-    const in2 = try allocator.alloc(bool, n);
-    defer allocator.free(in2);
-    for (structure.atoms.items, 0..) |a, i| {
-        in1[i] = zi.selection.matches(a, config.select1);
-        in2[i] = zi.selection.matches(a, config.select2);
-    }
+    var analysis = try zi.analysis.fromSource(allocator, source, format, config.model, ccd_views[0..n_texts]);
+    defer analysis.deinit();
+    if (!config.quiet) for (analysis.untemplated) |name| {
+        std.debug.print("Warning: no CCD template for '{s}'; bonds and chemistry perceived from geometry\n", .{name});
+    };
 
     var buffer: [64 * 1024]u8 = undefined;
     var file: ?std.Io.File = null;
@@ -221,25 +196,26 @@ fn run(allocator: std.mem.Allocator, config: Config) !void {
     } else std.Io.File.stdout().writer(io, &buffer);
 
     if (config.format == .features) {
-        try zi.output.writeFeatures(&writer.interface, &structure, &topo, &features);
+        try zi.output.writeFeatures(&writer.interface, &analysis.structure, &analysis.topo, &analysis.features);
         try writer.interface.flush();
         return;
     }
-
-    var any1 = false;
-    var any2 = false;
-    for (in1, in2) |a, b| {
-        any1 = any1 or a;
-        any2 = any2 or b;
+    if (!config.quiet) {
+        var any1 = false;
+        var any2 = false;
+        for (analysis.structure.atoms.items) |a| {
+            any1 = any1 or zi.selection.matches(a, config.select1);
+            any2 = any2 or zi.selection.matches(a, config.select2);
+        }
+        if (!any1) std.debug.print("Warning: --select1 '{s}' matched no atoms\n", .{config.select1});
+        if (!any2) std.debug.print("Warning: --select2 '{s}' matched no atoms\n", .{config.select2});
     }
-    if (!config.quiet and !any1) std.debug.print("Warning: --select1 '{s}' matched no atoms\n", .{config.select1});
-    if (!config.quiet and !any2) std.debug.print("Warning: --select2 '{s}' matched no atoms\n", .{config.select2});
 
-    var records = try zi.interactions.detect(allocator, &structure, &topo, &features, .{ .in1 = in1, .in2 = in2 }, config.params, config.kinds);
+    var records = try analysis.detect(config.select1, config.select2, config.params, config.kinds);
     defer records.deinit(allocator);
     switch (config.format) {
-        .residue => try zi.output.writeResidueFingerprint(allocator, &writer.interface, &structure, &topo, records.items),
-        else => try zi.output.writeInteractions(&writer.interface, &structure, records.items),
+        .residue => try zi.output.writeResidueFingerprint(allocator, &writer.interface, &analysis.structure, &analysis.topo, records.items),
+        else => try zi.output.writeInteractions(&writer.interface, &analysis.structure, records.items),
     }
     try writer.interface.flush();
 }
