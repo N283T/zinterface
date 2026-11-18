@@ -43,7 +43,9 @@ curl -O https://files.wwpdb.org/pub/pdb/data/monomers/components.cif.gz
 export ZINTERFACE_CCD=$PWD/components.cif.gz   # or pass --ccd PATH
 ```
 
-Only the components present in the input structure are parsed. A
+Only the components present in the input structure are parsed. Decompressing
+the CCD once (`gunzip -k components.cif.gz`) avoids roughly 1 s of
+decompression per run, which matters when processing many structures. A
 single-component CIF (for example a custom ligand definition) also works as
 `--ccd`. Without a template, a ligand's bonds and chemistry are perceived from
 geometry, and a warning is printed.
