@@ -1,0 +1,7 @@
+# pixi environment
+.pixi/
+# generated outputs (oracle TSVs, work files, CCD cache)
+out/
+# structures downloaded from RCSB when missing from the local mirror
+data/
+__pycache__/
