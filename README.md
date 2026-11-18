@@ -135,8 +135,13 @@ heavy-atom criteria apply.
 ## Validation
 
 `validation/` contains a pixi environment and scripts that run PLIP and
-ProLIF on a benchmark set and compare them with `zinterface` at the
+ProLIF on a 26-entry benchmark set and compare them with `zinterface` at the
 residue-pair level.
+
+On that set, zinterface agrees with PLIP at F1 0.78 and with ProLIF at
+F1 0.74. The two oracles agree with each other at F1 0.66. Per-type numbers
+and an explanation of each disagreement are in
+[docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## License
 
