@@ -96,12 +96,12 @@ pub fn writeFeatures(writer: *std.Io.Writer, structure: *const model.Structure, 
         try writer.print("{d}\t", .{i});
         try writeResidue(writer, a);
         try writer.print("\t{s}\t{s}\t{d}\t{d}\t{d}\t{d}\t{d}\t{d}\t{d}\t{d}\t{d}\t{d}\n", .{
-            a.name.slice(),                                 a.element.slice(),
+            a.name.slice(),                                                     a.element.slice(),
             @intFromBool(res.component != null and t.template_atom[i] != null), f.h_count[i],
-            @intFromBool(fl.donor),                         @intFromBool(fl.acceptor),
-            @intFromBool(fl.hydrophobic),                   @intFromBool(fl.aromatic),
-            @intFromBool(fl.cation),                        @intFromBool(fl.anion),
-            @intFromBool(fl.halogen_donor),                 @intFromBool(fl.metal),
+            @intFromBool(fl.donor),                                             @intFromBool(fl.acceptor),
+            @intFromBool(fl.hydrophobic),                                       @intFromBool(fl.aromatic),
+            @intFromBool(fl.cation),                                            @intFromBool(fl.anion),
+            @intFromBool(fl.halogen_donor),                                     @intFromBool(fl.metal),
         });
     }
 }
