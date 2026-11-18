@@ -259,8 +259,16 @@ fn atomPair(ctx: *Ctx, i: u32, j: u32, a_is_1: bool) !void {
         const ij = hbondGeometry(ctx, i, j);
         const ji = hbondGeometry(ctx, j, i);
         if (ij != null or ji != null) {
-            const detail: Detail = if (ij != null and ji != null and ij.?.angle == null and ji.?.angle == null) .either else if (ij != null) .donor1 else .donor2;
-            const geom = if (ij) |g| g else ji.?;
+            // Prefer a direction confirmed by an explicit-H angle (the better
+            // one if both are); `either` only when neither has hydrogens.
+            const i_donates = if (ij == null) false else if (ji == null) true else blk: {
+                const ai = ij.?.angle orelse -1;
+                const aj = ji.?.angle orelse -1;
+                break :blk ai >= aj;
+            };
+            const both_unresolved = ij != null and ji != null and ij.?.angle == null and ji.?.angle == null;
+            const detail: Detail = if (both_unresolved) .either else if (i_donates) .donor1 else .donor2;
+            const geom = if (i_donates) ij.? else ji.?;
             // detail donor1 here means "i donates"; flip to side numbering.
             try ctx.emit(.hbond, if (detail == .either) .either else flipDetail(detail, a_is_1), &.{i}, &.{j}, a_is_1, d, geom.angle, null, null);
         }

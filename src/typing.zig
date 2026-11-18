@@ -290,6 +290,14 @@ pub fn perceive(allocator: std.mem.Allocator, structure: *const model.Structure,
     }
 
     // --- Atom flags -------------------------------------------------------
+    const cationic = try allocator.alloc(bool, n);
+    defer allocator.free(cationic);
+    @memset(cationic, false);
+    for (b.groups.items) |g| {
+        if (g.sign > 0) for (b.storage.items[g.start .. g.start + g.len]) |ai| {
+            cationic[ai] = true;
+        };
+    }
     for (0..n) |ii| {
         const i: u32 = @intCast(ii);
         const el = t.elements[i];
@@ -307,7 +315,7 @@ pub fn perceive(allocator: std.mem.Allocator, structure: *const model.Structure,
             },
             .N => {
                 f.donor = h_count[i] > 0;
-                f.acceptor = h_count[i] == 0 and t.formal_charge[i] <= 0 and hn.len <= 2 and !in_group[i];
+                f.acceptor = h_count[i] == 0 and t.formal_charge[i] <= 0 and hn.len <= 2 and !cationic[i];
                 if (isHistidine(resname) and !t.residues[t.residue_of[i]].has_hydrogens and
                     (std.mem.eql(u8, atoms[i].name.slice(), "ND1") or std.mem.eql(u8, atoms[i].name.slice(), "NE2")))
                 {
@@ -336,8 +344,10 @@ pub fn perceive(allocator: std.mem.Allocator, structure: *const model.Structure,
                 f.weak_donor = h_count[i] > 0;
             },
             .Cl, .Br, .I => {
-                f.hydrophobic = true;
-                f.halogen_donor = hn.len == 1 and t.elements[hn[0]] == .C;
+                // Only organohalogens: a free halide ion is an anion.
+                const on_carbon = hn.len == 1 and t.elements[hn[0]] == .C;
+                f.hydrophobic = on_carbon;
+                f.halogen_donor = on_carbon;
             },
             else => {},
         }

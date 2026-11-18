@@ -26,6 +26,9 @@ pub const Bond = struct {
     /// 1 = single, 2 = double, 3 = triple.
     order: u8,
     aromatic: bool,
+    /// Aromatic bond given without a Kekulé order (SDF bond type 4). Only
+    /// such bonds count as 1.5 when deriving implicit hydrogens.
+    delocalized: bool = false,
 };
 
 pub const Component = struct {

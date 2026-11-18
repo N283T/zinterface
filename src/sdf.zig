@@ -35,8 +35,15 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8) !File {
     const a = arena.allocator();
     var mols = std.ArrayListUnmanaged(Molecule).empty;
     var records = std.mem.splitSequence(u8, text, "$$$$");
+    var first = true;
     while (records.next()) |raw| {
-        const record = std.mem.trimStart(u8, raw, "\r\n");
+        // After a "$$$$" line drop only its line break; a following blank
+        // line is the (empty) title of the next record.
+        var record = raw;
+        if (!first) {
+            if (std.mem.startsWith(u8, record, "\r\n")) record = record[2..] else if (std.mem.startsWith(u8, record, "\n")) record = record[1..];
+        }
+        first = false;
         if (std.mem.trim(u8, record, " \t\r\n").len == 0) continue;
         try mols.append(a, try parseRecord(a, record));
     }
@@ -82,7 +89,7 @@ fn parseRecord(a: std.mem.Allocator, record: []const u8) !Molecule {
         const j = try std.fmt.parseInt(u16, field(line, 3, 6), 10);
         const t = try std.fmt.parseInt(u8, field(line, 6, 9), 10);
         if (i == 0 or j == 0 or i > n_atoms or j > n_atoms) return error.InvalidBondAtom;
-        bonds[k] = .{ .a = i - 1, .b = j - 1, .order = if (t >= 1 and t <= 3) t else 1, .aromatic = t == 4 };
+        bonds[k] = .{ .a = i - 1, .b = j - 1, .order = if (t >= 1 and t <= 3) t else 1, .aromatic = t == 4, .delocalized = t == 4 };
         any_aromatic = any_aromatic or t == 4;
     }
     // Property block: M  CHG overrides atom-block charges.
@@ -146,7 +153,7 @@ fn parseV3000(a: std.mem.Allocator, title: []const u8, lines: *std.mem.SplitIter
                 const t = try std.fmt.parseInt(u8, it.next() orelse return error.InvalidV3000, 10);
                 const i = ids.get(try std.fmt.parseInt(u32, it.next() orelse return error.InvalidV3000, 10)) orelse return error.InvalidBondAtom;
                 const j = ids.get(try std.fmt.parseInt(u32, it.next() orelse return error.InvalidV3000, 10)) orelse return error.InvalidBondAtom;
-                try bonds.append(a, .{ .a = i, .b = j, .order = if (t >= 1 and t <= 3) t else 1, .aromatic = t == 4 });
+                try bonds.append(a, .{ .a = i, .b = j, .order = if (t >= 1 and t <= 3) t else 1, .aromatic = t == 4, .delocalized = t == 4 });
                 any_aromatic = any_aromatic or t == 4;
             },
             .none => {},
@@ -220,4 +227,24 @@ test "V2000 benzoic acid: aromatic ring and charges" {
     try std.testing.expect(!m.component.atoms[6].aromatic);
     try std.testing.expectEqual(@as(i8, -1), m.component.atoms[8].charge);
     try std.testing.expectEqualStrings("O2", m.component.atoms[8].name.slice());
+}
+
+test "records with blank titles keep their header alignment" {
+    const rec =
+        \\
+        \\     RDKit          3D
+        \\
+        \\  1  0  0  0  0  0  0  0  0  0999 V2000
+        \\    1.0000    2.0000    3.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+        \\M  END
+        \\$$$$
+        \\
+    ;
+    var f = try parse(std.testing.allocator, rec ++ rec);
+    defer f.deinit();
+    try std.testing.expectEqual(@as(usize, 2), f.molecules.len);
+    for (f.molecules) |m| {
+        try std.testing.expectEqualStrings("", m.title);
+        try std.testing.expectApproxEqAbs(@as(f64, 2), m.coords[0][1], 1e-9);
+    }
 }

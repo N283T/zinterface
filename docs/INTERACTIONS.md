@@ -25,7 +25,9 @@ the current defaults.
    - Inter-residue bonds are always perceived from distance. This covers
      peptide, phosphodiester, disulfide, glycosidic and covalent-ligand
      bonds.
-   - Metals and waters never get perceived bonds.
+   - Metals and waters never get perceived bonds, and neither do `--ligand`
+     poses: a pose is non-covalent by construction, so a short contact to it
+     is reported as a clash.
    - HETATM residues whose component is a peptide or nucleotide linker, and
      that are covalently linked into a chain, are treated as polymer (for
      example MSE in mmCIF).
@@ -34,8 +36,15 @@ the current defaults.
    - Otherwise the template-implied count is used.
    - A template that has no hydrogens at all (e.g. an SDF pose drawn without
      H) gets implicit hydrogens from valence: C 4, N 3 + q, O/S 2 + q, minus
-     the sum of bond orders, with aromatic bonds counting 1.5.
+     the sum of bond orders. Only bonds given as "aromatic" without a Kekulé
+     order (SDF bond type 4) count 1.5.
    - Residues without a template fall back to `valence − Σ bond orders`.
+   - Each inter-residue bond removes one template hydrogen from its atom,
+     unless it replaces a template leaving atom that is absent from the
+     structure. For example, the peptide C loses OXT, a peptide N loses one
+     H, and a glycosidic C1 loses O1 while keeping H1.
+   - Histidine's CCD formal charge (ND1 +1) is ignored. Its charge state
+     comes from explicit hydrogens (see below).
 5. **Typing** at pH 7. See below.
 6. **Detection** between `--select1` (side 1) and `--select2` (side 2):
    - A pair is reported when one partner is entirely in side 1 and the other
@@ -50,7 +59,7 @@ the current defaults.
 | --- | --- |
 | H-bond donor | N, O or S carrying ≥ 1 hydrogen (explicit or implied) |
 | H-bond acceptor | O, unless it carries a positive formal charge. N with no hydrogen, ≤ 2 heavy neighbours, not cationic. Histidine ND1/NE2 are both donor and acceptor when the residue has no hydrogens. |
-| Hydrophobic | C bonded only to C/S/Cl/Br/I (and H). S bonded only to C with no H (thioether). Cl, Br, I. |
+| Hydrophobic | C bonded only to C/S/Cl/Br/I (and H). S bonded only to C with no H (thioether). Cl, Br or I bonded to carbon; free halide ions are not hydrophobic. |
 | Halogen-bond donor | Cl, Br or I bonded to exactly one heavy atom, which is a carbon |
 | Metal | Na, K, Mg, Ca, Mn, Fe, Co, Ni, Cu, Zn, Cd, Hg and other metallic elements |
 | Weak donor | C carrying ≥ 1 hydrogen |

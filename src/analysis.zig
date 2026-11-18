@@ -130,14 +130,19 @@ fn untemplatedNames(allocator: std.mem.Allocator, structure: *const model.Struct
 /// Build an analysis from structure text. `ccd_indexes` are searched for
 /// components missing from the embedded standard set.
 pub fn fromSource(allocator: std.mem.Allocator, source: []const u8, format: parser.InputFormat, options: Options, ccd_indexes: []const ccd.Index) !Analysis {
-    const structure = try loadStructure(allocator, source, format, options);
-    var s = structure;
-    errdefer s.deinit(allocator);
-    const dict = try allocator.create(ccd.Dictionary);
+    var structure = try loadStructure(allocator, source, format, options);
+    const dict = allocator.create(ccd.Dictionary) catch |err| {
+        structure.deinit(allocator);
+        return err;
+    };
     errdefer allocator.destroy(dict);
-    dict.* = try prepareDictionary(allocator, &s, ccd_indexes);
+    dict.* = prepareDictionary(allocator, &structure, ccd_indexes) catch |err| {
+        structure.deinit(allocator);
+        return err;
+    };
     errdefer dict.deinit();
-    var analysis = try Analysis.init(allocator, s, dict);
+    // `init` takes ownership of `structure`, including on failure.
+    var analysis = try Analysis.init(allocator, structure, dict);
     analysis.owned_dict = dict;
     return analysis;
 }
@@ -164,7 +169,7 @@ pub fn withMolecule(allocator: std.mem.Allocator, base: *const model.Structure, 
             .name = ca.name,
             .residue_name = try model.Field.init(sdf.residue_name),
             .chain = try model.Field.init("L"),
-            .internal_chain = try model.Field.init("~sdf"),
+            .internal_chain = try model.Field.init(topology.isolated_chain),
             .residue_seq = 1,
             .element = ca.element,
             .x = xyz[0],

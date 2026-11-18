@@ -4,6 +4,8 @@ const std = @import("std");
 const vec = @import("vec.zig");
 const Vec3 = vec.Vec3;
 
+const max_cells: usize = 16 * 1024 * 1024;
+
 pub const Grid = struct {
     points: []const Vec3,
     cell: f64,
@@ -30,19 +32,26 @@ pub const Grid = struct {
                 hi[d] = @max(hi[d], p[d]);
             }
         }
+        // Very large structures (e.g. cryo-EM assemblies) get coarser cells
+        // instead of failing; queries stay exact for any cell size.
+        var cell_size = cell;
         var dims: [3]usize = undefined;
-        var total: usize = 1;
-        for (0..3) |d| {
-            dims[d] = @as(usize, @intFromFloat(@floor((hi[d] - lo[d]) / cell))) + 1;
-            total *= dims[d];
+        var total: usize = undefined;
+        while (true) {
+            total = 1;
+            for (0..3) |d| {
+                dims[d] = @as(usize, @intFromFloat(@floor((hi[d] - lo[d]) / cell_size))) + 1;
+                total *= dims[d];
+            }
+            if (total <= max_cells) break;
+            cell_size *= 2;
         }
-        if (total > 64 * 1024 * 1024) return error.GridTooLarge;
         const cell_start = try allocator.alloc(u32, total + 1);
         errdefer allocator.free(cell_start);
         @memset(cell_start, 0);
         const items = try allocator.alloc(u32, n);
         errdefer allocator.free(items);
-        var g = Grid{ .points = points, .cell = cell, .origin = lo, .dims = dims, .cell_start = cell_start, .items = items };
+        var g = Grid{ .points = points, .cell = cell_size, .origin = lo, .dims = dims, .cell_start = cell_start, .items = items };
         for (0..n) |k| {
             const idx = if (subset) |s| s[k] else @as(u32, @intCast(k));
             cell_start[g.cellIndex(g.cellOf(points[idx])) + 1] += 1;
@@ -98,6 +107,17 @@ pub const Grid = struct {
         }
     }
 };
+
+test "far-apart points coarsen the grid instead of failing" {
+    const pts = [_]Vec3{ .{ 0, 0, 0 }, .{ 5000, 5000, 5000 }, .{ 1, 0, 0 } };
+    var g = try Grid.init(std.testing.allocator, &pts, null, 3.0);
+    defer g.deinit(std.testing.allocator);
+    try std.testing.expect(g.cell > 3.0);
+    var out = std.ArrayListUnmanaged(u32).empty;
+    defer out.deinit(std.testing.allocator);
+    try g.query(std.testing.allocator, .{ 0, 0, 0 }, 1.5, &out);
+    try std.testing.expectEqual(@as(usize, 2), out.items.len);
+}
 
 test "grid query matches brute force" {
     const allocator = std.testing.allocator;

@@ -311,3 +311,87 @@ test "guanine is aromatic and not cationic" {
     try std.testing.expect(an.features.flags[9].acceptor); // N3
     try std.testing.expect(an.features.flags[2].acceptor); // N7
 }
+
+test "HIE tautomer: ND1 without hydrogen is an acceptor" {
+    const names = [_][]const u8{ "CG", "ND1", "CD2", "CE1", "NE2", "HE2", "CB" };
+    const els = [_][]const u8{ "C", "N", "C", "C", "N", "H", "C" };
+    const xyz = [_][3]f64{ .{ 0, 0, 0 }, .{ 1.1, 0.8, 0 }, .{ -0.3, -1.3, 0 }, .{ 2.1, 0, 0 }, .{ 0.9, -1.3, 0 }, .{ 1.2, -2.2, 0 }, .{ -1.0, 1.0, 0 } };
+    var atoms: [names.len]A = undefined;
+    for (names, els, xyz, 0..) |n, e, p, k| atoms[k] = .{ .name = n, .res = "HIS", .chain = 'A', .seq = 1, .x = p[0], .y = p[1], .z = p[2], .el = e };
+    var an = try analyze(&atoms);
+    defer an.deinit();
+    try std.testing.expect(an.features.flags[1].acceptor and !an.features.flags[1].donor);
+    try std.testing.expect(an.features.flags[4].donor and !an.features.flags[4].acceptor);
+    for (an.features.flags) |f| try std.testing.expect(!f.cation);
+}
+
+test "free chloride is neither hydrophobic nor a halogen-bond donor" {
+    const atoms = [_]A{
+        .{ .name = "CL", .res = "CL", .chain = 'B', .seq = 1, .x = 0, .y = 0, .z = 0, .el = "CL", .het = true },
+        .{ .name = "CB", .res = "ALA", .chain = 'A', .seq = 1, .x = 3.6, .y = 0, .z = 0, .el = "C" },
+    };
+    var an = try analyze(&atoms);
+    defer an.deinit();
+    try std.testing.expect(!an.features.flags[0].hydrophobic and !an.features.flags[0].halogen_donor);
+}
+
+fn poseAnalysis(allocator: std.mem.Allocator, receptor: []const A, molfile: []const u8) !struct { an: zi.analysis.Analysis, base: zi.model.Structure, dict: *zi.ccd.Dictionary, poses: zi.sdf.File } {
+    const text = try pdb(allocator, receptor);
+    defer allocator.free(text);
+    var base = try zi.analysis.loadStructure(allocator, text, .pdb, .{});
+    errdefer base.deinit(allocator);
+    var poses = try zi.sdf.parse(allocator, molfile);
+    errdefer poses.deinit();
+    const dict = try allocator.create(zi.ccd.Dictionary);
+    errdefer allocator.destroy(dict);
+    dict.* = try zi.analysis.prepareDictionary(allocator, &base, &.{});
+    errdefer dict.deinit();
+    try dict.map.put(dict.arena.allocator(), zi.sdf.residue_name, poses.molecules[0].component);
+    const s = try zi.analysis.withMolecule(allocator, &base, &poses.molecules[0], 1, false);
+    const an = try zi.analysis.Analysis.init(allocator, s, dict);
+    return .{ .an = an, .base = base, .dict = dict, .poses = poses };
+}
+
+test "Kekule pyrrole pose without H: NH is a donor; clashes with the receptor are not bonds" {
+    const allocator = std.testing.allocator;
+    // Pyrrole drawn Kekule, no hydrogens; ring carbon C1 sits 1.8 A from ALA CB.
+    const mol =
+        \\pyrrole
+        \\
+        \\
+        \\  5  5  0  0  0  0  0  0  0  0999 V2000
+        \\    0.0000    1.1400    0.0000 N   0  0
+        \\    1.0900    0.3500    0.0000 C   0  0
+        \\    0.6700   -0.9200    0.0000 C   0  0
+        \\   -0.6700   -0.9200    0.0000 C   0  0
+        \\   -1.0900    0.3500    0.0000 C   0  0
+        \\  1  2  1  0
+        \\  2  3  2  0
+        \\  3  4  1  0
+        \\  4  5  2  0
+        \\  5  1  1  0
+        \\M  END
+        \\$$$$
+    ;
+    const receptor = [_]A{
+        .{ .name = "CA", .res = "ALA", .chain = 'A', .seq = 1, .x = 4.4, .y = 0.35, .z = 0, .el = "C" },
+        .{ .name = "CB", .res = "ALA", .chain = 'A', .seq = 1, .x = 2.89, .y = 0.35, .z = 0, .el = "C" },
+    };
+    var r = try poseAnalysis(allocator, &receptor, mol);
+    defer {
+        r.an.deinit();
+        r.dict.deinit();
+        allocator.destroy(r.dict);
+        r.poses.deinit();
+        r.base.deinit(allocator);
+    }
+    const n_index = 2; // receptor atoms come first
+    try std.testing.expectEqual(@as(u8, 1), r.an.features.h_count[n_index]);
+    try std.testing.expect(r.an.features.flags[n_index].donor and !r.an.features.flags[n_index].acceptor);
+    try std.testing.expectEqual(@as(u8, 1), r.an.features.h_count[n_index + 1]); // ring CH
+    try std.testing.expectEqual(@as(usize, 1), r.an.features.rings.len);
+    try std.testing.expect(!r.an.topo.isBonded(1, n_index + 1));
+    var recs = try r.an.detect("resname:UNL", "polymer", .{}, all());
+    defer recs.deinit(allocator);
+    try std.testing.expect(count(recs.items, .clash) >= 1);
+}

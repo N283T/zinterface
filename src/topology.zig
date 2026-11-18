@@ -87,26 +87,27 @@ pub const Topology = struct {
     }
 
     /// True when `a` and `b` are separated by at most `max_bonds` bonds.
+    /// Exploration is bounded (256 atoms); beyond that the answer is false.
     pub fn withinBonds(self: *const Topology, a: u32, b: u32, max_bonds: u8) bool {
         if (a == b) return true;
-        var frontier: [64]u32 = undefined;
-        var next: [64]u32 = undefined;
-        var n_frontier: usize = 1;
-        frontier[0] = a;
+        var seen: [256]u32 = undefined;
+        seen[0] = a;
+        var n_seen: usize = 1;
+        var level_start: usize = 0;
         var depth: u8 = 0;
-        while (depth < max_bonds and n_frontier > 0) : (depth += 1) {
-            var n_next: usize = 0;
-            for (frontier[0..n_frontier]) |f| {
-                for (self.bonded(f)) |nb| {
+        while (depth < max_bonds) : (depth += 1) {
+            const level_end = n_seen;
+            if (level_start == level_end) return false;
+            for (seen[level_start..level_end]) |f| {
+                next: for (self.bonded(f)) |nb| {
                     if (nb.atom == b) return true;
-                    if (n_next < next.len) {
-                        next[n_next] = nb.atom;
-                        n_next += 1;
-                    }
+                    for (seen[0..n_seen]) |x| if (x == nb.atom) continue :next;
+                    if (n_seen == seen.len) return false;
+                    seen[n_seen] = nb.atom;
+                    n_seen += 1;
                 }
             }
-            @memcpy(frontier[0..n_next], next[0..n_next]);
-            n_frontier = n_next;
+            level_start = level_end;
         }
         return false;
     }
@@ -206,7 +207,9 @@ pub fn build(allocator: std.mem.Allocator, structure: *model.Structure, dict: *c
             for (res.atoms) |ai| {
                 if (comp.atomIndex(atoms[ai].name.slice())) |ti| {
                     template_atom[ai] = ti;
-                    formal_charge[ai] = comp.atoms[ti].charge;
+                    // The CCD draws histidine as the ND1 cation; its charge
+                    // state is decided from explicit hydrogens instead.
+                    formal_charge[ai] = if (isHistidineName(comp.id.slice())) 0 else comp.atoms[ti].charge;
                     template_aromatic[ai] = comp.atoms[ti].aromatic;
                 }
             }
@@ -256,16 +259,19 @@ pub fn build(allocator: std.mem.Allocator, structure: *model.Structure, dict: *c
         defer subset.deinit(allocator);
         for (atoms, 0..) |a, i| {
             if (elements[i] == .H or !perceivable(elements[i]) or isWaterName(a.residue_name.slice())) continue;
+            // Docking poses (--ligand) are non-covalent by construction: a
+            // short contact to them is a clash, never a bond.
+            if (std.mem.eql(u8, a.internal_chain.slice(), isolated_chain)) continue;
             try subset.append(allocator, @intCast(i));
         }
         if (subset.items.len > 0) {
-            var g = try grid_mod.Grid.init(allocator, positions, subset.items, 3.0);
+            var g = try grid_mod.Grid.init(allocator, positions, subset.items, max_bond_cutoff);
             defer g.deinit(allocator);
             var found = std.ArrayListUnmanaged(u32).empty;
             defer found.deinit(allocator);
             for (subset.items) |i| {
                 found.clearRetainingCapacity();
-                try g.query(allocator, positions[i], 2.9, &found);
+                try g.query(allocator, positions[i], max_bond_cutoff, &found);
                 for (found.items) |j| {
                     if (j <= i or residue_of[i] == residue_of[j]) continue;
                     const d = vec.dist(positions[i], positions[j]);
@@ -330,14 +336,19 @@ pub fn build(allocator: std.mem.Allocator, structure: *model.Structure, dict: *c
             }
         }
     }
-    // A template hydrogen on a polymer-linking atom is a leaving hydrogen
-    // (e.g. the second H2 on a peptide N): drop one per inter-residue bond.
+    // Each inter-residue bond replaces either a leaving heavy atom of the
+    // template that is absent from the structure (OXT on a peptide C, O1 on
+    // a glycosidic C1) or, failing that, one template hydrogen (H2 on a
+    // peptide N, HG on a disulfide SG).
     for (0..n) |i| {
         if (!inter_residue_bonded[i] or h_count[i] == 0 or residues[residue_of[i]].has_hydrogens) continue;
         var links: u8 = 0;
         for (neighbors[offsets[i]..offsets[i + 1]]) |nb| {
             if (residue_of[nb.atom] != residue_of[i] and elements[nb.atom] != .H) links += 1;
         }
+        const res = residues[residue_of[i]];
+        if (res.component != null and template_atom[i] != null)
+            links -|= absentLeavingNeighbors(res.component.?, template_atom[i].?, res.atoms, template_atom);
         h_count[i] -|= links;
     }
 
@@ -363,6 +374,29 @@ pub fn build(allocator: std.mem.Allocator, structure: *model.Structure, dict: *c
         .template_aromatic = template_aromatic,
         .inter_residue_bonded = inter_residue_bonded,
     };
+}
+
+/// Name of the internal chain given to `--ligand` poses (see analysis.zig).
+pub const isolated_chain = "~sdf";
+
+/// Largest covalent-bond cutoff between perceivable elements (I–I).
+const max_bond_cutoff: f64 = 2 * 1.39 + bond_tolerance;
+
+fn isHistidineName(name: []const u8) bool {
+    return std.mem.eql(u8, name, "HIS");
+}
+
+/// Template heavy neighbours of `ti` flagged as leaving atoms that are not
+/// present in the residue.
+fn absentLeavingNeighbors(comp: *const ccd.Component, ti: u16, res_atoms: []const u32, template_atom: []const ?u16) u8 {
+    var n: u8 = 0;
+    for (comp.bonds) |b| {
+        const other = if (b.a == ti) b.b else if (b.b == ti) b.a else continue;
+        const ca = comp.atoms[other];
+        if (!ca.leaving or Element.parse(ca.element.slice()) == .H) continue;
+        if (findTemplateAtom(res_atoms, template_atom, other) == null) n += 1;
+    }
+    return n;
 }
 
 fn isPolymerLink(a: []const u8, b: []const u8) bool {
@@ -392,8 +426,8 @@ fn componentHasHydrogens(comp: *const ccd.Component) bool {
 
 /// Implicit hydrogens for a hydrogen-free template (e.g. an SDF pose without
 /// H): standard valence adjusted by formal charge, minus bond-order sum.
-/// Aromatic bonds count 1.5 so that aromatic C (two aromatic bonds) and
-/// pyridine-type N get no hydrogen.
+/// Bonds given only as "aromatic" (SDF type 4) count 1.5, so that aromatic
+/// C and pyridine-type N get no hydrogen; Kekulé orders are used as given.
 fn implicitHydrogens(comp: *const ccd.Component, ti: u16) u8 {
     const el = Element.parse(comp.atoms[ti].element.slice());
     const q: i32 = comp.atoms[ti].charge;
@@ -406,7 +440,7 @@ fn implicitHydrogens(comp: *const ccd.Component, ti: u16) u8 {
     var used2: i32 = 0; // twice the bond-order sum
     for (comp.bonds) |b| {
         if (b.a != ti and b.b != ti) continue;
-        used2 += if (b.aromatic and b.order == 1) 3 else 2 * @as(i32, b.order);
+        used2 += if (b.delocalized) 3 else 2 * @as(i32, b.order);
     }
     const used = @divFloor(used2 + 1, 2);
     return @intCast(@max(0, valence - used));
