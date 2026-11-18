@@ -183,10 +183,17 @@ pub fn perceive(allocator: std.mem.Allocator, structure: *const model.Structure,
                         if (t.elements[x] == .O or t.elements[x] == .S) has_o = true;
                     }
                     if (n_n >= 2 and !has_o and hasDoubleBondTo(t, i, .N) and hn.len == 3) {
+                        // Every amidine N must be free of conjugating
+                        // substituents (acylguanidines and ring-fused
+                        // guanidines such as guanine are not basic).
                         var all_free = true;
-                        for (ns[0..n_n]) |x| if (in_group[x]) {
-                            all_free = false;
-                        };
+                        for (ns[0..n_n]) |x| {
+                            if (in_group[x]) all_free = false;
+                            var xb: [8]u32 = undefined;
+                            for (heavyNeighbors(t, x, &xb)) |y| {
+                                if (y != i and (t.elements[y] != .C or isAcylLike(t, y) or t.template_aromatic[y])) all_free = false;
+                            }
+                        }
                         if (all_free) {
                             try b.addGroup(ns[0..n_n], 1, res);
                             for (ns[0..n_n]) |x| in_group[x] = true;

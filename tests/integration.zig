@@ -295,3 +295,19 @@ test "SDF poses: hydrogen-free acetate pose forms a salt bridge with lysine" {
     try std.testing.expect(found[0]);
     try std.testing.expect(!found[1]);
 }
+
+test "guanine is aromatic and not cationic" {
+    // Template bonds are matched by name, so only distinct positions matter.
+    const names = [_][]const u8{ "N9", "C8", "N7", "C5", "C6", "O6", "N1", "C2", "N2", "N3", "C4" };
+    const elements = [_][]const u8{ "N", "C", "N", "C", "C", "O", "N", "C", "N", "N", "C" };
+    var atoms: [names.len]A = undefined;
+    for (names, elements, 0..) |n, e, k| atoms[k] = .{ .name = n, .res = "G", .chain = 'A', .seq = 1, .x = @as(f64, @floatFromInt(k)) * 10, .y = 0, .z = 0, .el = e };
+    var an = try analyze(&atoms);
+    defer an.deinit();
+    try std.testing.expectEqual(@as(usize, 2), an.features.rings.len);
+    for (an.features.flags) |f| try std.testing.expect(!f.cation);
+    try std.testing.expect(an.features.flags[6].donor); // N1-H
+    try std.testing.expect(an.features.flags[8].donor); // N2-H2
+    try std.testing.expect(an.features.flags[9].acceptor); // N3
+    try std.testing.expect(an.features.flags[2].acceptor); // N7
+}

@@ -63,7 +63,7 @@ ligands.
 | Group | Rule | Sign |
 | --- | --- | --- |
 | Carboxylate | C with exactly two terminal O and one other heavy neighbour, which is C. Both O are deprotonated. Covers ASP, GLU, C-terminal OXT and ligand acids. | − |
-| Amidine / guanidine | Non-aromatic C with ≥ 2 non-aromatic N, a C=N double bond, no O/S neighbour, and three heavy neighbours (ARG, ligand amidines) | + |
+| Amidine / guanidine | Non-aromatic C with ≥ 2 non-aromatic N, a C=N double bond, no O/S neighbour, and three heavy neighbours. Every N's other heavy neighbours must be non-acyl, non-aromatic carbons, which excludes acylguanidines and guanine. Covers ARG and ligand amidines. | + |
 | Phosphate / phosphonate | P with ≥ 2 terminal O. The terminal O are deprotonated. | − |
 | Sulfate / sulfonate | S with ≥ 3 terminal O | − |
 | Basic amine | Non-aromatic N with only single bonds, whose heavy neighbours are all carbons that are neither acyl-like nor aromatic. Covers LYS NZ and aliphatic amines. Quaternary N always qualifies. Peptide backbone N is excluded, so chain breaks do not create artificial N-termini. | + |
@@ -76,8 +76,10 @@ bond, which excludes amides, anilines, amidines and similar.
 
 ### Aromatic rings
 
-- Templated residues: 5- and 6-membered cycles whose atoms are all flagged
-  aromatic in the CCD.
+- Templated residues: 5- and 6-membered cycles whose atoms are aromatic.
+  The CCD flags are OR-ed with Kekulé-based perception (the same rules as
+  for SDF poses, below), because the CCD flags can miss rings such as
+  guanine's pyrimidinone or half of the porphyrin pyrroles.
 - Residues without a template: 5- and 6-membered cycles of C/N/O/S with
   ≤ 3 heavy neighbours, accepted when every atom lies within 0.15 Å of the
   mean plane.

@@ -13,6 +13,7 @@ pub const interactions = @import("interactions.zig");
 pub const output = @import("output.zig");
 pub const analysis = @import("analysis.zig");
 pub const sdf = @import("sdf.zig");
+pub const aromaticity = @import("aromaticity.zig");
 
 test {
     @import("std").testing.refAllDecls(@This());

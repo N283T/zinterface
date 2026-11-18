@@ -8,6 +8,7 @@
 const std = @import("std");
 const cif = @import("cif.zig");
 const model = @import("model.zig");
+const aromaticity = @import("aromaticity.zig");
 
 pub const Kind = enum { peptide, nucleotide, other };
 
@@ -260,7 +261,11 @@ fn parseBlock(allocator: std.mem.Allocator, body: []const u8) !Component {
         const order: u8 = if (std.ascii.eqlIgnoreCase(order_text, "DOUB")) 2 else if (std.ascii.eqlIgnoreCase(order_text, "TRIP")) 3 else 1;
         try bonds.append(allocator, .{ .a = ia, .b = ib, .order = order, .aromatic = std.ascii.eqlIgnoreCase(bonds_t.get(r, barom_c), "Y") });
     }
-    return .{ .id = id, .kind = kind, .atoms = atoms, .bonds = try bonds.toOwnedSlice(allocator) };
+    const bond_slice = try bonds.toOwnedSlice(allocator);
+    // CCD aromatic flags follow one Kekulé assignment and can miss rings
+    // (guanine's pyrimidinone, half of the porphyrin pyrroles).
+    try aromaticity.perceive(allocator, atoms, bond_slice);
+    return .{ .id = id, .kind = kind, .atoms = atoms, .bonds = bond_slice };
 }
 
 test "embedded standard dictionary has residues with bonds and kinds" {
