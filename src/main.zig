@@ -38,6 +38,10 @@ fn usage(program: []const u8) void {
         \\
         \\USAGE:
         \\  {s} [OPTIONS] <structure.pdb|structure.cif[.gz]>
+        \\  {s} batch [OPTIONS] <input-dir> -o <output-dir>
+        \\
+        \\  batch writes <file>.interactions.tsv (or .residue.tsv / .features.tsv)
+        \\  per structure plus manifest.tsv; the CCD is loaded once.
         \\
         \\OPTIONS:
         \\  --ligand PATH        Ligand poses (SDF/MOL, V2000 or V3000, may be gzipped)
@@ -76,7 +80,7 @@ fn usage(program: []const u8) void {
         \\  {s} --select1 chain:A --select2 chain:B --residue complex.cif
         \\  {s} --ligand poses.sdf receptor.pdb
         \\
-    , .{ build_options.version, program, program, program, program, program });
+    , .{ build_options.version, program, program, program, program, program, program });
 }
 
 fn fail(comptime format: []const u8, args: anytype) noreturn {
@@ -187,12 +191,14 @@ const Emitter = struct {
     config: *const Config,
     writer: *std.Io.Writer,
     first: bool = true,
+    /// Suppress per-structure warnings (batch mode).
+    quiet_override: bool = false,
     any1: bool = false,
     any2: bool = false,
 
     fn emit(self: *Emitter, analysis: *zi.analysis.Analysis) !void {
         const config = self.config;
-        if (!config.quiet) for (analysis.untemplated) |name| {
+        if (!config.quiet and !self.quiet_override) for (analysis.untemplated) |name| {
             if (config.ligand != null and std.mem.eql(u8, name, zi.sdf.residue_name)) continue;
             if (!self.first) break;
             std.debug.print("Warning: no CCD template for '{s}'; bonds and chemistry perceived from geometry\n", .{name});
@@ -214,31 +220,41 @@ const Emitter = struct {
     }
 };
 
-fn run(allocator: std.mem.Allocator, config: Config) !void {
-    const io = std.Io.Threaded.global_single_threaded.io();
-    const source = try zi.gzip.readFile(allocator, config.input, zi.gzip.default_max_size);
-    defer allocator.free(source);
-    const format = try zi.parser.detectFormat(config.input, source);
+/// CCD files read and indexed once per process.
+const CcdSet = struct {
+    texts: [max_ccd_paths][]u8 = undefined,
+    indexes: [max_ccd_paths]zi.ccd.Index = undefined,
+    n: usize = 0,
 
-    var ccd_texts: [max_ccd_paths][]u8 = undefined;
-    var n_texts: usize = 0;
-    defer for (ccd_texts[0..n_texts]) |t| allocator.free(t);
-    for (config.ccd_paths[0..config.n_ccd]) |path| {
-        ccd_texts[n_texts] = try zi.gzip.readFile(allocator, path, 4 * 1024 * 1024 * 1024);
-        n_texts += 1;
+    fn load(self: *CcdSet, allocator: std.mem.Allocator, paths: []const []const u8) !void {
+        for (paths) |path| {
+            self.texts[self.n] = try zi.gzip.readFile(allocator, path, 4 * 1024 * 1024 * 1024);
+            self.indexes[self.n] = zi.ccd.Index.build(allocator, self.texts[self.n]) catch |err| {
+                allocator.free(self.texts[self.n]);
+                return err;
+            };
+            self.n += 1;
+        }
     }
-    var ccd_views: [max_ccd_paths][]const u8 = undefined;
-    for (ccd_texts[0..n_texts], 0..) |t, k| ccd_views[k] = t;
-    const options = zi.analysis.Options{ .model = config.model, .strip_hydrogens = config.strip_hydrogens };
 
-    var buffer: [64 * 1024]u8 = undefined;
-    var file: ?std.Io.File = null;
-    defer if (file) |f| f.close(io);
-    var writer = if (config.output) |path| blk: {
-        file = try std.Io.Dir.cwd().createFile(io, path, .{});
-        break :blk file.?.writer(io, &buffer);
-    } else std.Io.File.stdout().writer(io, &buffer);
-    var emitter = Emitter{ .allocator = allocator, .config = &config, .writer = &writer.interface };
+    fn deinit(self: *CcdSet, allocator: std.mem.Allocator) void {
+        for (self.texts[0..self.n], self.indexes[0..self.n]) |t, *idx| {
+            idx.deinit(allocator);
+            allocator.free(t);
+        }
+    }
+
+    fn slice(self: *const CcdSet) []const zi.ccd.Index {
+        return self.indexes[0..self.n];
+    }
+};
+
+/// Analyse one structure file and write its rows through `emitter`.
+fn processFile(allocator: std.mem.Allocator, config: *const Config, ccd: *const CcdSet, input: []const u8, emitter: *Emitter) !void {
+    const source = try zi.gzip.readFile(allocator, input, zi.gzip.default_max_size);
+    defer allocator.free(source);
+    const format = try zi.parser.detectFormat(input, source);
+    const options = zi.analysis.Options{ .model = config.model, .strip_hydrogens = config.strip_hydrogens };
 
     if (config.ligand) |ligand_path| {
         var base = try zi.analysis.loadStructure(allocator, source, format, options);
@@ -247,7 +263,7 @@ fn run(allocator: std.mem.Allocator, config: Config) !void {
         defer allocator.free(sdf_text);
         var poses = try zi.sdf.parse(allocator, sdf_text);
         defer poses.deinit();
-        var dict = try zi.analysis.prepareDictionary(allocator, &base, ccd_views[0..n_texts]);
+        var dict = try zi.analysis.prepareDictionary(allocator, &base, ccd.slice());
         defer dict.deinit();
         for (poses.molecules, 1..) |*mol, pose| {
             try dict.map.put(dict.arena.allocator(), zi.sdf.residue_name, mol.component);
@@ -257,10 +273,27 @@ fn run(allocator: std.mem.Allocator, config: Config) !void {
             try emitter.emit(&analysis);
         }
     } else {
-        var analysis = try zi.analysis.fromSource(allocator, source, format, options, ccd_views[0..n_texts]);
+        var analysis = try zi.analysis.fromSource(allocator, source, format, options, ccd.slice());
         defer analysis.deinit();
         try emitter.emit(&analysis);
     }
+}
+
+fn run(allocator: std.mem.Allocator, config: Config) !void {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var ccd = CcdSet{};
+    defer ccd.deinit(allocator);
+    try ccd.load(allocator, config.ccd_paths[0..config.n_ccd]);
+
+    var buffer: [64 * 1024]u8 = undefined;
+    var file: ?std.Io.File = null;
+    defer if (file) |f| f.close(io);
+    var writer = if (config.output) |path| blk: {
+        file = try std.Io.Dir.cwd().createFile(io, path, .{});
+        break :blk file.?.writer(io, &buffer);
+    } else std.Io.File.stdout().writer(io, &buffer);
+    var emitter = Emitter{ .allocator = allocator, .config = &config, .writer = &writer.interface };
+    try processFile(allocator, &config, &ccd, config.input, &emitter);
     try writer.interface.flush();
     if (!config.quiet and config.format != .features) {
         if (!emitter.any1) std.debug.print("Warning: --select1 '{s}' matched no atoms\n", .{config.select1});
@@ -268,12 +301,98 @@ fn run(allocator: std.mem.Allocator, config: Config) !void {
     }
 }
 
+fn isStructureFile(name: []const u8) bool {
+    const suffixes = [_][]const u8{ ".pdb", ".pdb.gz", ".ent", ".ent.gz", ".cif", ".cif.gz", ".mmcif", ".mmcif.gz" };
+    for (suffixes) |suffix| if (std.mem.endsWith(u8, name, suffix)) return true;
+    return false;
+}
+
+/// Process every structure file in `config.input` (a directory), writing
+/// `<name>.<format>.tsv` per file into `config.output` plus `manifest.tsv`.
+/// Failures are recorded in the manifest and do not stop the batch.
+fn runBatch(allocator: std.mem.Allocator, config: Config) !bool {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const out_dir_path = config.output orelse return error.MissingOutputDirectory;
+    var ccd = CcdSet{};
+    defer ccd.deinit(allocator);
+    try ccd.load(allocator, config.ccd_paths[0..config.n_ccd]);
+
+    var in_dir = try std.Io.Dir.cwd().openDir(io, config.input, .{ .iterate = true });
+    defer in_dir.close(io);
+    var names = std.ArrayListUnmanaged([]u8).empty;
+    defer {
+        for (names.items) |n| allocator.free(n);
+        names.deinit(allocator);
+    }
+    var iterator = in_dir.iterate();
+    while (try iterator.next(io)) |entry| {
+        if (entry.kind != .file or entry.name.len == 0 or entry.name[0] == '.' or !isStructureFile(entry.name)) continue;
+        try names.append(allocator, try allocator.dupe(u8, entry.name));
+    }
+    std.mem.sort([]u8, names.items, {}, struct {
+        fn lt(_: void, a: []u8, b: []u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.lt);
+
+    try std.Io.Dir.cwd().createDirPath(io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(io, out_dir_path, .{});
+    defer out_dir.close(io);
+    var manifest_buffer: [16 * 1024]u8 = undefined;
+    const manifest_file = try out_dir.createFile(io, "manifest.tsv", .{});
+    defer manifest_file.close(io);
+    var manifest = manifest_file.writer(io, &manifest_buffer);
+    try manifest.interface.writeAll("input\toutput\tstatus\terror\n");
+
+    const suffix = switch (config.format) {
+        .interactions => "interactions.tsv",
+        .residue => "residue.tsv",
+        .features => "features.tsv",
+    };
+    var failed: usize = 0;
+    for (names.items, 0..) |name, k| {
+        const in_path = try std.fs.path.join(allocator, &.{ config.input, name });
+        defer allocator.free(in_path);
+        const out_name = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ name, suffix });
+        defer allocator.free(out_name);
+        var buffer: [64 * 1024]u8 = undefined;
+        const out_file = try out_dir.createFile(io, out_name, .{});
+        var writer = out_file.writer(io, &buffer);
+        var emitter = Emitter{ .allocator = allocator, .config = &config, .writer = &writer.interface };
+        emitter.quiet_override = true;
+        const result = processFile(allocator, &config, &ccd, in_path, &emitter);
+        const flushed = writer.interface.flush();
+        out_file.close(io);
+        if (result) |_| {
+            try flushed;
+            try manifest.interface.print("{s}\t{s}\tok\t.\n", .{ name, out_name });
+        } else |err| {
+            failed += 1;
+            out_dir.deleteFile(io, out_name) catch {};
+            try manifest.interface.print("{s}\t.\tfailed\t{s}\n", .{ name, @errorName(err) });
+        }
+        if (!config.quiet and (k + 1) % 100 == 0) std.debug.print("{d}/{d} structures\n", .{ k + 1, names.items.len });
+    }
+    try manifest.interface.flush();
+    if (!config.quiet) std.debug.print("Batch: {d} structures, {d} failed\n", .{ names.items.len, failed });
+    return failed == 0;
+}
+
 pub fn main(init: std.process.Init) void {
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch {
         std.debug.print("Error: cannot read arguments\n", .{});
         std.process.exit(2);
     };
-    const config = parseArgs(args, init.environ_map.get("ZINTERFACE_CCD")) orelse return;
+    const batch = args.len > 1 and std.mem.eql(u8, args[1], "batch");
+    const config = parseArgs(if (batch) args[1..] else args, init.environ_map.get("ZINTERFACE_CCD")) orelse return;
+    if (batch) {
+        const ok = runBatch(init.gpa, config) catch |err| {
+            std.debug.print("Error: batch {s}: {s}\n", .{ config.input, @errorName(err) });
+            std.process.exit(1);
+        };
+        if (!ok) std.process.exit(1);
+        return;
+    }
     run(init.gpa, config) catch |err| {
         std.debug.print("Error: {s}: {s}\n", .{ config.input, @errorName(err) });
         std.process.exit(1);

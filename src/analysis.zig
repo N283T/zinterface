@@ -88,9 +88,9 @@ pub fn loadStructure(allocator: std.mem.Allocator, source: []const u8, format: p
     return structure;
 }
 
-/// Standard dictionary plus every component of `structure` found in
-/// `ccd_sources` (decompressed CCD texts).
-pub fn prepareDictionary(allocator: std.mem.Allocator, structure: *const model.Structure, ccd_sources: []const []const u8) !ccd.Dictionary {
+/// Standard dictionary plus every component of `structure` found in the
+/// CCD indexes (searched in order; later indexes override earlier ones).
+pub fn prepareDictionary(allocator: std.mem.Allocator, structure: *const model.Structure, ccd_indexes: []const ccd.Index) !ccd.Dictionary {
     var dict = try ccd.Dictionary.initStandard(allocator);
     errdefer dict.deinit();
     var wanted = std.StringHashMapUnmanaged(void).empty;
@@ -99,8 +99,8 @@ pub fn prepareDictionary(allocator: std.mem.Allocator, structure: *const model.S
         const name = a.residue_name.slice();
         if (dict.get(name) == null and !wanted.contains(name)) try wanted.put(allocator, name, {});
     }
-    if (wanted.count() > 0) for (ccd_sources) |text| {
-        _ = try dict.load(text, &wanted);
+    if (wanted.count() > 0) for (ccd_indexes) |*index| {
+        _ = try dict.loadIndexed(index, &wanted);
     };
     return dict;
 }
@@ -127,16 +127,15 @@ fn untemplatedNames(allocator: std.mem.Allocator, structure: *const model.Struct
     return missing.toOwnedSlice(allocator);
 }
 
-/// Build an analysis from structure text. `ccd_sources` are CCD texts
-/// (already decompressed) searched for components missing from the
-/// embedded standard set.
-pub fn fromSource(allocator: std.mem.Allocator, source: []const u8, format: parser.InputFormat, options: Options, ccd_sources: []const []const u8) !Analysis {
+/// Build an analysis from structure text. `ccd_indexes` are searched for
+/// components missing from the embedded standard set.
+pub fn fromSource(allocator: std.mem.Allocator, source: []const u8, format: parser.InputFormat, options: Options, ccd_indexes: []const ccd.Index) !Analysis {
     const structure = try loadStructure(allocator, source, format, options);
     var s = structure;
     errdefer s.deinit(allocator);
     const dict = try allocator.create(ccd.Dictionary);
     errdefer allocator.destroy(dict);
-    dict.* = try prepareDictionary(allocator, &s, ccd_sources);
+    dict.* = try prepareDictionary(allocator, &s, ccd_indexes);
     errdefer dict.deinit();
     var analysis = try Analysis.init(allocator, s, dict);
     analysis.owned_dict = dict;

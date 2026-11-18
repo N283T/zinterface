@@ -67,6 +67,24 @@ pub const Dictionary = struct {
         return self.map.getPtr(id);
     }
 
+    /// Add the components named in `wanted` that `index` contains. Returns
+    /// the number added.
+    pub fn loadIndexed(self: *Dictionary, index: *const Index, wanted: *const std.StringHashMapUnmanaged(void)) !usize {
+        var added: usize = 0;
+        var it = wanted.keyIterator();
+        while (it.next()) |name| {
+            const body = index.blocks.get(name.*) orelse continue;
+            const component = parseBlock(self.arena.allocator(), body) catch |err| switch (err) {
+                error.NoAtoms => continue,
+                else => return err,
+            };
+            const key = try self.arena.allocator().dupe(u8, component.id.slice());
+            try self.map.put(self.arena.allocator(), key, component);
+            added += 1;
+        }
+        return added;
+    }
+
     /// Parse CCD text and add its components. When `wanted` is non-null only
     /// blocks whose name is a key of `wanted` are parsed, which keeps loading
     /// the full CCD cheap. Later loads replace earlier entries with the same
@@ -86,6 +104,27 @@ pub const Dictionary = struct {
             added += 1;
         }
         return added;
+    }
+};
+
+/// Name → block-body index over CCD text, so repeated lookups do not rescan
+/// the whole dictionary. The text must outlive the index.
+pub const Index = struct {
+    blocks: std.StringHashMapUnmanaged([]const u8) = .empty,
+
+    pub fn build(allocator: std.mem.Allocator, source: []const u8) !Index {
+        var index = Index{};
+        errdefer index.blocks.deinit(allocator);
+        var pos: usize = 0;
+        while (nextBlock(source, pos)) |block| {
+            pos = block.end;
+            try index.blocks.put(allocator, block.name, source[block.body_start..block.end]);
+        }
+        return index;
+    }
+
+    pub fn deinit(self: *Index, allocator: std.mem.Allocator) void {
+        self.blocks.deinit(allocator);
     }
 };
 
@@ -257,4 +296,12 @@ test "key-value single-atom component and wanted filter" {
     try std.testing.expect(dict.get("XYZ") == null);
     try std.testing.expectEqual(@as(usize, 2), try dict.load(text, null));
     try std.testing.expectEqual(@as(u8, 2), dict.get("XYZ").?.bonds[0].order);
+
+    var index = try Index.build(std.testing.allocator, text);
+    defer index.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(u32, 2), index.blocks.count());
+    var fresh = Dictionary.init(std.testing.allocator);
+    defer fresh.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try fresh.loadIndexed(&index, &wanted));
+    try std.testing.expect(fresh.get("ZN") != null and fresh.get("XYZ") == null);
 }

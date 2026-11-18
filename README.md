@@ -81,6 +81,19 @@ clause. Clauses:
 
 For example, `--select1 ligand,!artifact,!ion` keeps only "real" ligands.
 
+## Batch processing
+
+```sh
+zinterface batch --ccd components.cif structures/ -o results/
+```
+
+`batch` writes one `<file>.interactions.tsv` per structure (or `.residue.tsv`
+/ `.features.tsv` with `--residue` / `--features`) and a `manifest.tsv` that
+records each file's status. The CCD is read and indexed once. A failing
+structure is recorded in the manifest and makes the exit status 1, but does
+not stop the batch. All single-structure options apply, including `--ligand`
+to screen one pose file against many receptors.
+
 ## Docking poses (SDF)
 
 ```sh
