@@ -1,7 +1,103 @@
 # zinterface
 
-`zinterface` is a standalone Zig CLI for detecting non-covalent interactions
-(hydrogen bonds, ionic, π-stacking, cation–π, hydrophobic, halogen bonds,
-metal coordination, …) in protein–ligand and protein–protein structures.
+`zinterface` is a standalone Zig CLI that detects non-covalent interactions in
+biomolecular structures. It covers protein–ligand, protein–protein and
+protein–nucleic acid structures, in the spirit of PLIP, ProLIF, Arpeggio and
+BINANA. It reads PDB and mmCIF (optionally gzipped), types atoms from the
+wwPDB Chemical Component Dictionary, and writes deterministic TSV. It has no
+runtime dependencies.
 
-Work in progress.
+Reported interactions:
+
+- hydrogen bonds
+- halogen bonds
+- ionic (salt bridges)
+- π-stacking (parallel / T-shaped)
+- cation–π
+- hydrophobic contacts
+- metal coordination
+- water bridges
+- optionally, weak CH…O hydrogen bonds and steric clashes
+
+The exact definitions are in [docs/INTERACTIONS.md](docs/INTERACTIONS.md).
+
+> Status: early development. The interface and defaults may still change.
+
+## Build
+
+The tested toolchain is Zig 0.16.0.
+
+```sh
+zig build -Doptimize=ReleaseFast
+zig build test --summary all
+./zig-out/bin/zinterface --help
+```
+
+## Ligand chemistry needs the CCD
+
+Standard amino acids, nucleotides and water are embedded in the binary. For
+ligands and modified residues, point `zinterface` at the CCD:
+
+```sh
+curl -O https://files.wwpdb.org/pub/pdb/data/monomers/components.cif.gz
+export ZINTERFACE_CCD=$PWD/components.cif.gz   # or pass --ccd PATH
+```
+
+Only the components present in the input structure are parsed. A
+single-component CIF (for example a custom ligand definition) also works as
+`--ccd`. Without a template, a ligand's bonds and chemistry are perceived from
+geometry, and a warning is printed.
+
+## Quick start
+
+```sh
+# Ligand(s) vs polymer — the default selections
+zinterface complex.cif.gz > interactions.tsv
+
+# One ligand vs the protein
+zinterface --select1 resname:ATP --select2 protein complex.cif
+
+# Protein–protein interface as a residue-level fingerprint
+zinterface --select1 chain:A --select2 chain:B --residue complex.cif
+
+# All interaction types, a looser H-bond cutoff
+zinterface --types all --set hbond_max_da=3.8 complex.cif
+
+# Inspect how every atom was typed
+zinterface --features complex.cif
+```
+
+Selections are comma-separated conjunctions: `all`, `polymer`, `protein`,
+`hetero`, `ligand`, `water`, `heavy`, `backbone`, `sidechain`, `ca`,
+`chain:ID`, `name:ATOM`, `element:EL`, `resname:RES`, `resseq:N`,
+`icode:CODE`.
+
+## Output
+
+```text
+interaction  detail  model  chain1  resseq1  icode1  resname1  atoms1  chain2  resseq2  icode2  resname2  atoms2   distance_A  angle_deg  angle2_deg  offset_A
+hbond        donor2  1      A       300      .       BTN       O3      A       43       .       TYR       OH       2.58        .          .           .
+ionic        cation1 1      B       902      .       MK1       N3      B       25       .       ASP       OD1,OD2  4.50        .          .           .
+```
+
+Side 1 is always `--select1`. `detail` records directionality: which side
+donates or carries the cation, the stacking geometry, or the bridging water.
+
+## Hydrogens
+
+H-bond angles are checked only when the input has explicit hydrogens. For
+heavy-atom-only structures, a distance criterion plus an antecedent-angle
+criterion is used instead. To add hydrogens first, use
+[`zhyd`](https://github.com/N283T/zhyd).
+
+## Validation
+
+`validation/` contains a pixi environment and scripts that run PLIP and
+ProLIF on a benchmark set and compare them with `zinterface` at the
+residue-pair level.
+
+## License
+
+MIT. `model.zig`, `parser.zig`, `gzip.zig` and `selection.zig` are adapted
+from [`zcontact`](https://github.com/N283T/zcontact). The embedded
+standard-residue subset is from the wwPDB CCD (CC0).
