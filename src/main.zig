@@ -5,7 +5,21 @@ const build_options = @import("build_options");
 const max_ccd_paths = 8;
 const max_params = 64;
 
-const Format = enum { interactions, residue, features };
+const Format = enum {
+    interactions,
+    residue,
+    occupancy,
+    features,
+
+    fn columns(self: Format) []const []const u8 {
+        return switch (self) {
+            .interactions => &zi.output.interaction_columns,
+            .residue => &zi.output.residue_columns,
+            .occupancy => &zi.output.occupancy_columns,
+            .features => &zi.output.feature_columns,
+        };
+    }
+};
 
 const Config = struct {
     input: []const u8 = "",
@@ -18,6 +32,7 @@ const Config = struct {
     params: zi.interactions.Params = .{},
     kinds: zi.interactions.KindSet = zi.interactions.defaultKinds(),
     format: Format = .interactions,
+    encoding: zi.output.Encoding = .tsv,
     quiet: bool = false,
     strip_hydrogens: bool = false,
     ligand: ?[]const u8 = null,
@@ -40,8 +55,8 @@ fn usage(program: []const u8) void {
         \\  {s} [OPTIONS] <structure.pdb|structure.cif[.gz]>
         \\  {s} batch [OPTIONS] <input-dir> -o <output-dir>
         \\
-        \\  batch writes <file>.interactions.tsv (or .residue.tsv / .features.tsv)
-        \\  per structure plus manifest.tsv; the CCD is loaded once.
+        \\  batch writes <file>.<table>.tsv (or .json) per structure plus
+        \\  manifest.tsv; the CCD is loaded once.
         \\
         \\OPTIONS:
         \\  --ligand PATH        Ligand poses (SDF/MOL, V2000 or V3000, may be gzipped)
@@ -58,12 +73,15 @@ fn usage(program: []const u8) void {
         \\  --set NAME=VALUE     Override a threshold (see --list-params)
         \\  --list-params        Print all thresholds with their defaults
         \\  --residue            Residue-pair fingerprint instead of atom-level rows
+        \\  --occupancy          Residue-pair occupancy across models or poses
+        \\                       (frames with the interaction / total frames)
+        \\  --json               Write one JSON document instead of TSV
         \\  --features           Print per-atom chemical typing instead of interactions
         \\  --ccd PATH           CCD file (components.cif[.gz] or single-component CIF)
         \\                       for ligand chemistry; repeatable. Default: $ZINTERFACE_CCD
         \\  --no-hydrogens       Ignore hydrogens in the input (heavy-atom criteria)
-        \\  --model N            1-based model number (default: 1)
-        \\  -o, --output PATH    Write TSV to PATH instead of stdout
+        \\  --model N|all        1-based model number, or every model (default: 1)
+        \\  -o, --output PATH    Write output to PATH instead of stdout
         \\  -q, --quiet          Suppress warnings on stderr
         \\  -h, --help           Show help
         \\  -V, --version        Show version
@@ -79,8 +97,9 @@ fn usage(program: []const u8) void {
         \\  {s} --select1 resname:ATP --select2 protein complex.cif
         \\  {s} --select1 chain:A --select2 chain:B --residue complex.cif
         \\  {s} --ligand poses.sdf receptor.pdb
+        \\  {s} --model all --occupancy nmr_ensemble.pdb
         \\
-    , .{ build_options.version, program, program, program, program, program, program });
+    , .{ build_options.version, program, program, program, program, program, program, program });
 }
 
 fn fail(comptime format: []const u8, args: anytype) noreturn {
@@ -150,14 +169,22 @@ fn parseArgs(args: []const []const u8, env_ccd: ?[]const u8) ?Config {
             config.format = .residue;
         } else if (std.mem.eql(u8, arg, "--features")) {
             config.format = .features;
+        } else if (std.mem.eql(u8, arg, "--occupancy")) {
+            config.format = .occupancy;
+        } else if (std.mem.eql(u8, arg, "--json")) {
+            config.encoding = .json;
         } else if (std.mem.eql(u8, arg, "--ccd")) {
             if (config.n_ccd == max_ccd_paths) fail("too many --ccd files", .{});
             config.ccd_paths[config.n_ccd] = needValue(args, &i, arg);
             config.n_ccd += 1;
         } else if (std.mem.eql(u8, arg, "--model")) {
             const v = needValue(args, &i, arg);
-            config.model = std.fmt.parseInt(u32, v, 10) catch fail("invalid model '{s}'", .{v});
-            if (config.model == 0) fail("model must be >= 1", .{});
+            if (std.mem.eql(u8, v, "all")) {
+                config.model = 0;
+            } else {
+                config.model = std.fmt.parseInt(u32, v, 10) catch fail("invalid model '{s}'", .{v});
+                if (config.model == 0) fail("model must be >= 1 or 'all'", .{});
+            }
         } else if (std.mem.eql(u8, arg, "-o") or std.mem.eql(u8, arg, "--output")) {
             config.output = needValue(args, &i, arg);
         } else if (std.mem.eql(u8, arg, "--ligand")) {
@@ -180,32 +207,55 @@ fn parseArgs(args: []const []const u8, env_ccd: ?[]const u8) ?Config {
         config.ccd_paths[0] = p;
         config.n_ccd = 1;
     };
+    if (config.ligand != null and config.model == 0) fail("--ligand cannot be combined with --model all", .{});
     if (config.ligand != null and !config.select1_set) config.select1 = "resname:" ++ zi.sdf.residue_name;
     zi.selection.validate(config.select1) catch fail("invalid selection '{s}'", .{config.select1});
     zi.selection.validate(config.select2) catch fail("invalid selection '{s}'", .{config.select2});
     return config;
 }
 
+/// Writes the selected table for one input, possibly over several frames
+/// (models or poses). Call `begin`, `emit` per frame, then `finish`.
 const Emitter = struct {
     allocator: std.mem.Allocator,
     config: *const Config,
-    writer: *std.Io.Writer,
-    first: bool = true,
+    table: zi.output.Table,
+    occupancy: zi.output.Occupancy = .{},
+    frames: usize = 0,
     /// Suppress per-structure warnings (batch mode).
     quiet_override: bool = false,
     any1: bool = false,
     any2: bool = false,
 
+    fn init(allocator: std.mem.Allocator, config: *const Config, writer: *std.Io.Writer) Emitter {
+        return .{ .allocator = allocator, .config = config, .table = .{ .writer = writer, .encoding = config.encoding, .columns = config.format.columns() } };
+    }
+
+    fn deinit(self: *Emitter) void {
+        self.occupancy.deinit(self.allocator);
+    }
+
+    fn begin(self: *Emitter, input: []const u8) !void {
+        switch (self.config.encoding) {
+            .tsv => try self.table.header(),
+            .json => try zi.output.beginJson(self.table.writer, build_options.version, input, @tagName(self.config.format), self.table.columns),
+        }
+    }
+
+    fn finish(self: *Emitter) !void {
+        if (self.config.format == .occupancy) try self.occupancy.write(&self.table);
+        if (self.config.encoding == .json) try zi.output.endJson(self.table.writer, self.table.rows);
+    }
+
     fn emit(self: *Emitter, analysis: *zi.analysis.Analysis) !void {
         const config = self.config;
-        if (!config.quiet and !self.quiet_override) for (analysis.untemplated) |name| {
+        if (!config.quiet and !self.quiet_override and self.frames == 0) for (analysis.untemplated) |name| {
             if (config.ligand != null and std.mem.eql(u8, name, zi.sdf.residue_name)) continue;
-            if (!self.first) break;
             std.debug.print("Warning: no CCD template for '{s}'; bonds and chemistry perceived from geometry\n", .{name});
         };
-        defer self.first = false;
+        self.frames += 1;
         if (config.format == .features) {
-            return zi.output.writeFeatures(self.writer, &analysis.structure, &analysis.topo, &analysis.features, self.first);
+            return zi.output.writeFeatures(&self.table, &analysis.structure, &analysis.topo, &analysis.features);
         }
         for (analysis.structure.atoms.items) |a| {
             self.any1 = self.any1 or zi.selection.matches(a, config.select1);
@@ -214,8 +264,10 @@ const Emitter = struct {
         var records = try analysis.detect(config.select1, config.select2, config.params, config.kinds);
         defer records.deinit(self.allocator);
         switch (config.format) {
-            .residue => try zi.output.writeResidueFingerprint(self.allocator, self.writer, &analysis.structure, &analysis.topo, records.items, self.first),
-            else => try zi.output.writeInteractions(self.writer, &analysis.structure, records.items, self.first),
+            .residue => try zi.output.writeResidueFingerprint(self.allocator, &self.table, &analysis.structure, &analysis.topo, records.items),
+            .occupancy => try self.occupancy.add(self.allocator, &analysis.structure, records.items),
+            .interactions => try zi.output.writeInteractions(&self.table, &analysis.structure, records.items),
+            .features => unreachable,
         }
     }
 };
@@ -272,6 +324,23 @@ fn processFile(allocator: std.mem.Allocator, config: *const Config, ccd: *const 
             defer analysis.deinit();
             try emitter.emit(&analysis);
         }
+    } else if (config.model == 0) {
+        var all = try zi.analysis.loadStructure(allocator, source, format, options);
+        defer all.deinit(allocator);
+        var dict = try zi.analysis.prepareDictionary(allocator, &all, ccd.slice());
+        defer dict.deinit();
+        const models = try zi.analysis.splitModels(allocator, &all);
+        defer allocator.free(models);
+        var next: usize = 0;
+        // Ownership of each model passes to its Analysis; free the rest on error.
+        errdefer for (models[next..]) |*m| m.deinit(allocator);
+        while (next < models.len) {
+            const s = models[next];
+            next += 1;
+            var analysis = try zi.analysis.Analysis.init(allocator, s, &dict);
+            defer analysis.deinit();
+            try emitter.emit(&analysis);
+        }
     } else {
         var analysis = try zi.analysis.fromSource(allocator, source, format, options, ccd.slice());
         defer analysis.deinit();
@@ -292,8 +361,11 @@ fn run(allocator: std.mem.Allocator, config: Config) !void {
         file = try std.Io.Dir.cwd().createFile(io, path, .{});
         break :blk file.?.writer(io, &buffer);
     } else std.Io.File.stdout().writer(io, &buffer);
-    var emitter = Emitter{ .allocator = allocator, .config = &config, .writer = &writer.interface };
+    var emitter = Emitter.init(allocator, &config, &writer.interface);
+    defer emitter.deinit();
+    try emitter.begin(config.input);
     try processFile(allocator, &config, &ccd, config.input, &emitter);
+    try emitter.finish();
     try writer.interface.flush();
     if (!config.quiet and config.format != .features) {
         if (!emitter.any1) std.debug.print("Warning: --select1 '{s}' matched no atoms\n", .{config.select1});
@@ -308,7 +380,7 @@ fn isStructureFile(name: []const u8) bool {
 }
 
 /// Process every structure file in `config.input` (a directory), writing
-/// `<name>.<format>.tsv` per file into `config.output` plus `manifest.tsv`.
+/// `<name>.<table>.<tsv|json>` per file into `config.output` plus `manifest.tsv`.
 /// Failures are recorded in the manifest and do not stop the batch.
 fn runBatch(allocator: std.mem.Allocator, config: Config) !bool {
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -344,11 +416,8 @@ fn runBatch(allocator: std.mem.Allocator, config: Config) !bool {
     var manifest = manifest_file.writer(io, &manifest_buffer);
     try manifest.interface.writeAll("input\toutput\tstatus\terror\n");
 
-    const suffix = switch (config.format) {
-        .interactions => "interactions.tsv",
-        .residue => "residue.tsv",
-        .features => "features.tsv",
-    };
+    const suffix = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ @tagName(config.format), @tagName(config.encoding) });
+    defer allocator.free(suffix);
     var failed: usize = 0;
     for (names.items, 0..) |name, k| {
         const in_path = try std.fs.path.join(allocator, &.{ config.input, name });
@@ -358,9 +427,14 @@ fn runBatch(allocator: std.mem.Allocator, config: Config) !bool {
         var buffer: [64 * 1024]u8 = undefined;
         const out_file = try out_dir.createFile(io, out_name, .{});
         var writer = out_file.writer(io, &buffer);
-        var emitter = Emitter{ .allocator = allocator, .config = &config, .writer = &writer.interface };
+        var emitter = Emitter.init(allocator, &config, &writer.interface);
+        defer emitter.deinit();
         emitter.quiet_override = true;
-        const result = processFile(allocator, &config, &ccd, in_path, &emitter);
+        const result = blk: {
+            emitter.begin(name) catch |err| break :blk err;
+            processFile(allocator, &config, &ccd, in_path, &emitter) catch |err| break :blk err;
+            break :blk emitter.finish();
+        };
         const flushed = writer.interface.flush();
         out_file.close(io);
         if (result) |_| {

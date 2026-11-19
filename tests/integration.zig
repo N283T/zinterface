@@ -395,3 +395,49 @@ test "Kekule pyrrole pose without H: NH is a donor; clashes with the receptor ar
     defer recs.deinit(allocator);
     try std.testing.expect(count(recs.items, .clash) >= 1);
 }
+
+test "all models: split per model and aggregate occupancy" {
+    const allocator = std.testing.allocator;
+    // Model 1: LYS NZ 4.3 A from the ASP carboxylate centroid (salt bridge);
+    // model 2: the aspartate has moved away.
+    const m1 = [_]A{
+        .{ .name = "CE", .res = "LYS", .chain = 'A', .seq = 1, .x = 0, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "NZ", .res = "LYS", .chain = 'A', .seq = 1, .x = 1.5, .y = 0, .z = 0, .el = "N" },
+        .{ .name = "CB", .res = "ASP", .chain = 'B', .seq = 1, .x = 8.0, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "CG", .res = "ASP", .chain = 'B', .seq = 1, .x = 6.5, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "OD1", .res = "ASP", .chain = 'B', .seq = 1, .x = 5.8, .y = 1.0, .z = 0, .el = "O" },
+        .{ .name = "OD2", .res = "ASP", .chain = 'B', .seq = 1, .x = 5.8, .y = -1.0, .z = 0, .el = "O" },
+    };
+    var m2 = m1;
+    for (m2[2..]) |*a| a.x += 10;
+    const t1 = try pdb(allocator, &m1);
+    defer allocator.free(t1);
+    const t2 = try pdb(allocator, &m2);
+    defer allocator.free(t2);
+    const text = try std.mem.concat(allocator, u8, &.{ "MODEL        1\n", t1, "ENDMDL\nMODEL        2\n", t2, "ENDMDL\n" });
+    defer allocator.free(text);
+
+    var ensemble = try zi.analysis.loadStructure(allocator, text, .pdb, .{ .model = 0 });
+    defer ensemble.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 12), ensemble.atoms.items.len);
+    var dict = try zi.analysis.prepareDictionary(allocator, &ensemble, &.{});
+    defer dict.deinit();
+    const models = try zi.analysis.splitModels(allocator, &ensemble);
+    defer allocator.free(models);
+    try std.testing.expectEqual(@as(usize, 2), models.len);
+    var occ = zi.output.Occupancy{};
+    defer occ.deinit(allocator);
+    for (models) |s| {
+        var an = try zi.analysis.Analysis.init(allocator, s, &dict);
+        defer an.deinit();
+        var recs = try an.detect("chain:A", "chain:B", .{}, all());
+        defer recs.deinit(allocator);
+        try occ.add(allocator, &an.structure, recs.items);
+    }
+    try std.testing.expectEqual(@as(u32, 2), occ.frames);
+    var buf: [1024]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    var table = zi.output.Table{ .writer = &w, .encoding = .tsv, .columns = &zi.output.occupancy_columns };
+    try occ.write(&table);
+    try std.testing.expectEqualStrings("ionic\tA\t1\t.\tLYS\tB\t1\t.\tASP\t1\t2\t0.500\t4.30\n", w.buffered());
+}

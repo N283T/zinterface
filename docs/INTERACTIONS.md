@@ -7,7 +7,8 @@ the current defaults.
 
 ## Pipeline
 
-1. **Parse** one model of a PDB or mmCIF file. Alternate locations are
+1. **Parse** one model of a PDB or mmCIF file (`--model N`), or every model
+   (`--model all`), each analysed separately. Alternate locations are
    collapsed per residue (one coherent conformer chosen by summed occupancy),
    following `zcontact`.
 2. **Templates.** Each residue is matched by name against the wwPDB Chemical
@@ -140,7 +141,22 @@ those with `--add-types weak_hbond,clash`, or use `--types all`.
   interaction type, then by side-1 atom, then by side-2 atom.
 - **`--residue`**: one row per (interaction, residue 1, residue 2), with a
   count and the minimum distance (an interaction fingerprint).
+- **`--occupancy`**: one row per (interaction, residue 1, residue 2) across all
+  frames, meaning all models with `--model all`, or all poses with
+  `--ligand`.
+  - Residues are identified by chain, number, insertion code and name, so the
+    same residue matches across frames.
+  - Columns: `frames` (frames in which the pair has at least one such
+    interaction), `total_frames`, `fraction` and `min_distance_A` over all
+    frames.
+  - Rows are sorted by type, then residue 1, then residue 2.
 - **`--features`**: per-atom typing, for inspection.
+- **`--json`**: any of the tables above as one JSON document, shaped
+  `{"tool", "version", "input", "table", "columns", "rows": [{...}]}`.
+  - Each row object uses the TSV column names.
+  - Numbers are numbers, and atom lists are arrays.
+  - Missing values are `null`, and an empty insertion code is `""`.
+  - Typing flags are booleans.
 
 ## Known limitations
 

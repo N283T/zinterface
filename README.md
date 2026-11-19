@@ -123,6 +123,28 @@ ionic        cation1 1      B       902      .       MK1       N3      B       2
 Side 1 is always `--select1`. `detail` records directionality: which side
 donates or carries the cation, the stacking geometry, or the bridging water.
 
+Other tables:
+
+- `--residue`: a residue-pair fingerprint
+- `--occupancy`: residue-pair frequencies across models or poses
+- `--features`: per-atom typing
+
+`--json` writes any table as one JSON document, with typed numbers, `null`
+for missing values and arrays of atom names.
+
+## Ensembles and poses
+
+```sh
+# NMR ensemble: how often does each residue pair interact?
+zinterface --model all --occupancy --select1 chain:A --select2 chain:B ensemble.cif
+
+# Docking poses: interaction frequencies over all poses
+zinterface --ligand poses.sdf --occupancy receptor.pdb
+```
+
+`--model all` parses the file once and analyses each model separately. In
+the default atom-level table, the `model` column tells the models apart.
+
 ## Hydrogens
 
 H-bond angles are checked only when the input has explicit hydrogens. For

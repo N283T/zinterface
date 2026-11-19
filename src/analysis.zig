@@ -147,6 +147,27 @@ pub fn fromSource(allocator: std.mem.Allocator, source: []const u8, format: pars
     return analysis;
 }
 
+/// Split a multi-model structure (parsed with model 0) into one structure
+/// per model, in order of first appearance. The caller owns the result.
+pub fn splitModels(allocator: std.mem.Allocator, all: *const model.Structure) ![]model.Structure {
+    var numbers = std.ArrayListUnmanaged(u32).empty;
+    defer numbers.deinit(allocator);
+    for (all.atoms.items) |a| {
+        if (std.mem.indexOfScalar(u32, numbers.items, a.model) == null) try numbers.append(allocator, a.model);
+    }
+    const out = try allocator.alloc(model.Structure, numbers.items.len);
+    for (out) |*s| s.* = .{};
+    errdefer {
+        for (out) |*s| s.deinit(allocator);
+        allocator.free(out);
+    }
+    for (all.atoms.items) |a| {
+        const k = std.mem.indexOfScalar(u32, numbers.items, a.model).?;
+        try out[k].atoms.append(allocator, a);
+    }
+    return out;
+}
+
 /// Copy `base` and append an SDF molecule as one HETATM residue named
 /// `sdf.residue_name` with model number `pose`. The molecule's component
 /// must be registered in the dictionary used for the analysis.

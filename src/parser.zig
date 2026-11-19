@@ -18,6 +18,8 @@ pub fn detectFormat(path: []const u8, source: []const u8) !InputFormat {
     return error.UnknownInputFormat;
 }
 
+/// Parse one model (`wanted_model` >= 1) or, with `wanted_model == 0`, every
+/// model; residue identity always includes the model number.
 pub fn parse(allocator: std.mem.Allocator, source: []const u8, format: InputFormat, wanted_model: u32) !model.Structure {
     return parseImpl(allocator, source, format, wanted_model, null);
 }
@@ -115,7 +117,7 @@ fn parsePdb(allocator: std.mem.Allocator, source: []const u8, wanted_model: u32)
         }
         const is_atom = std.mem.startsWith(u8, line, "ATOM  ");
         const is_het = std.mem.startsWith(u8, line, "HETATM");
-        if ((!is_atom and !is_het) or (has_models and !in_model) or current_model != wanted_model or line.len < 54) continue;
+        if ((!is_atom and !is_het) or (has_models and !in_model) or (wanted_model != 0 and current_model != wanted_model) or line.len < 54) continue;
         const raw_name = line[12..16];
         const name = try model.Field.init(field(line, 12, 16));
         const element_text = field(line, 76, 78);
@@ -235,7 +237,7 @@ fn parseMmcif(allocator: std.mem.Allocator, source: []const u8, wanted_model: u3
             row_len += 1;
             if (row_len == tags.items.len) {
                 const row_model = try std.fmt.parseInt(u32, value(row, model_c, "1"), 10);
-                if (row_model == wanted_model) {
+                if (wanted_model == 0 or row_model == wanted_model) {
                     const atom_name = try model.Field.init(preferredValue(row, auth_name_c, label_name_c, ""));
                     const group = value(row, group_c, "ATOM");
                     const is_atom_group = std.ascii.eqlIgnoreCase(group, "ATOM");
