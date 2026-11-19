@@ -28,6 +28,7 @@
 - Correctness and clearly documented scientific definitions come before speed.
 - Every interaction type has its geometric criteria and defaults written in `docs/INTERACTIONS.md`.
 - Deterministic, script-friendly TSV output and stable exit codes.
-- Zig 0.16.0. There is no CI for now: before every commit run the local check
+- Zig 0.16.0. The CI workflow is disabled on GitHub for now (re-enable with
+  `gh workflow enable CI`); before every commit run the local check
   `zig fmt --check build.zig build.zig.zon src/*.zig src/traj/*.zig tests/*.zig && zig build test --summary all`.
 - The GitHub repository is private for now.
