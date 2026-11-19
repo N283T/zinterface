@@ -107,7 +107,7 @@ bond, which excludes amides, anilines, amidines and similar.
 | `cation_pi` | `cation1`/`cation2` | Cationic group centroid to ring centroid ≤ 6.0, with lateral offset over the ring ≤ 2.0 |
 | `hydrophobic` | `.` | Hydrophobic atom pair ≤ 4.0. Every atom pair is reported, with no clustering. |
 | `metal` | `metal1`/`metal2` | Metal to N/O/S ≤ 3.0 |
-| `water_bridge` | `water=CHAIN:RESSEQ` | A polar N/O atom on each side, each 2.5–3.5 from the same water O (a water in neither selection). The angle at the water must be in [70, 140]. |
+| `water_bridge` | `water=CHAIN:RESSEQ` | A polar N/O atom on each side and a water O in neither selection. Each leg (polar atom ↔ water O) is 2.5–3.5 Å and must pass the `hbond` test in at least one direction (donor/acceptor roles, plus the D–H…A angle when hydrogens are explicit). The angle at the water must be in [70, 140]. By default any two valid legs count, including two acceptors, since water can donate to both. `water_bridge_relay_only=1` requires a donor on one side and an acceptor on the other. |
 | `clash` (opt-in) | `.` | Non-metal heavy pair with d < r_vdW1 + r_vdW2 − 0.5. Donor–acceptor pairs at ≥ 2.5 are excluded. |
 
 Default types are all of the above except `weak_hbond` and `clash`. Enable

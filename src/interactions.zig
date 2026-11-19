@@ -86,6 +86,9 @@ pub const Params = struct {
     water_bridge_max: f64 = 3.5,
     water_bridge_min_angle: f64 = 70,
     water_bridge_max_angle: f64 = 140,
+    /// 1: require the water to relay a donor on one side to an acceptor on
+    /// the other (PLIP's convention); 0: any two valid H-bond legs.
+    water_bridge_relay_only: u8 = 0,
     clash_overlap: f64 = 0.5,
     /// Atom pairs separated by this many bonds or fewer are never reported.
     min_bond_separation: u8 = 3,
@@ -454,14 +457,24 @@ fn waterBridges(ctx: *Ctx) !void {
         if (ctx.sides.in1[w] or ctx.sides.in2[w]) continue;
         near.clearRetainingCapacity();
         try g.query(ctx.allocator, t.positions[w], p.water_bridge_max, &near);
+        // Keep only atoms that form a valid H-bond leg with this water.
+        var write: usize = 0;
+        for (near.items) |a| {
+            if (vec.dist(t.positions[a], t.positions[w]) < p.water_bridge_min or !waterLeg(ctx, a, w)) continue;
+            near.items[write] = a;
+            write += 1;
+        }
+        near.items.len = write;
         std.mem.sort(u32, near.items, {}, std.sort.asc(u32));
         for (near.items, 0..) |a, k| {
             const da = vec.dist(t.positions[a], t.positions[w]);
-            if (da < p.water_bridge_min) continue;
             for (near.items[k + 1 ..]) |b| {
                 const db = vec.dist(t.positions[b], t.positions[w]);
-                if (db < p.water_bridge_min) continue;
                 const a_is_1 = ctx.orient(&.{a}, &.{b}) orelse continue;
+                if (p.water_bridge_relay_only != 0) {
+                    const relay = (fl[a].donor and fl[b].acceptor) or (fl[a].acceptor and fl[b].donor);
+                    if (!relay) continue;
+                }
                 const ang = vec.angle(t.positions[a], t.positions[w], t.positions[b]);
                 if (ang < p.water_bridge_min_angle or ang > p.water_bridge_max_angle) continue;
                 const start = ctx.out.items.len;
@@ -470,6 +483,12 @@ fn waterBridges(ctx: *Ctx) !void {
             }
         }
     }
+}
+
+/// A water-bridge leg is an H-bond in either direction between a polar
+/// atom and the water oxygen, judged by the same rules as `hbond`.
+fn waterLeg(ctx: *const Ctx, polar: u32, water: u32) bool {
+    return hbondGeometry(ctx, polar, water) != null or hbondGeometry(ctx, water, polar) != null;
 }
 
 fn kindRank(k: Kind) u8 {

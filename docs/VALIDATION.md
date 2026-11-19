@@ -80,8 +80,14 @@ definition, not detection errors.
   - zinterface uses heavy atoms only (2.5–3.5 Å, angle at the water
     70–140°), and lets one water bridge two acceptors, since water can
     donate to both.
+  - PLIP also prunes bridges heavily: a donor that already forms a direct
+    H-bond is dropped, and each water keeps only the two bridges whose angle
+    is closest to 110°.
   - Agreement here is therefore low, and this type should be read with its
     definition in mind.
+  - Requiring each leg to pass the `hbond` test, PLIP's relay-only
+    convention (`water_bridge_relay_only=1`), or PLIP's 4.1 Å distance each
+    changed F1 by at most ±0.07. The default keeps the principled definition.
 
 ## Bugs found through this validation (fixed)
 
