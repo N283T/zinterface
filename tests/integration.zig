@@ -441,3 +441,35 @@ test "all models: split per model and aggregate occupancy" {
     try occ.write(&table);
     try std.testing.expectEqualStrings("ionic\tA\t1\t.\tLYS\tB\t1\t.\tASP\t1\t2\t0.500\t4.30\n", w.buffered());
 }
+
+test "XTC trajectory frames match the topology and drive the analysis" {
+    const allocator = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const text = try std.Io.Dir.cwd().readFileAlloc(io, "tests/fixtures/1l2y_model1.pdb", allocator, .limited(1 << 20));
+    defer allocator.free(text);
+    var base = try zi.analysis.loadStructure(allocator, text, .pdb, .{});
+    defer base.deinit(allocator);
+    var reader = try zi.traj.Reader.open(io, allocator, "tests/fixtures/1l2y.xtc");
+    defer reader.deinit();
+    try std.testing.expectEqual(@as(u32, @intCast(base.atoms.items.len)), reader.nAtoms());
+    var dict = try zi.analysis.prepareDictionary(allocator, &base, &.{});
+    defer dict.deinit();
+
+    var frames: u32 = 0;
+    while (try reader.next()) |frame| {
+        frames += 1;
+        if (frames == 1) {
+            // The first frame is model 1 of the NMR ensemble (XTC precision 0.01 A).
+            for (base.atoms.items, 0..) |a, i| try std.testing.expectApproxEqAbs(a.x, frame.x[i], 0.011);
+        }
+        const s = try zi.analysis.withFrame(allocator, &base, frame.x, frame.y, frame.z, frames, true);
+        var an = try zi.analysis.Analysis.init(allocator, s, &dict);
+        defer an.deinit();
+        for (an.structure.atoms.items) |a| {
+            try std.testing.expectEqual(frames, a.model);
+            try std.testing.expect(!std.mem.eql(u8, a.element.slice(), "H"));
+        }
+    }
+    try std.testing.expectEqual(@as(u32, 38), frames);
+    try std.testing.expectError(error.TrajectoryAtomCountMismatch, zi.analysis.withFrame(allocator, &base, &.{0}, &.{0}, &.{0}, 1, false));
+}

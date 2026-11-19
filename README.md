@@ -145,6 +145,30 @@ zinterface --ligand poses.sdf --occupancy receptor.pdb
 `--model all` parses the file once and analyses each model separately. In
 the default atom-level table, the `model` column tells the models apart.
 
+## MD trajectories
+
+```sh
+zinterface --traj md.xtc --select1 resname:LIG --select2 protein --occupancy topology.pdb
+zinterface --traj md.dcd --stride 10 --first 100 --last 5000 --select1 chain:A --select2 chain:B top.pdb
+```
+
+`--traj` reads XTC (GROMACS) or DCD (NAMD/CHARMM). The structure argument is
+the topology, and it must list the same atoms in the same order as the
+trajectory. Every selected frame is analysed, and the `model` column holds
+its 1-based frame number. `--no-hydrogens` is applied per frame, after the
+coordinates are assigned.
+
+MD naming is understood:
+
+- Protonation and disulfide variants map to standard templates: HID, HIE,
+  HIP, HSD, HSE, HSP, CYX, ASH, GLH, LYN.
+- Water models are recognised as water: SOL, WAT, TIP3, …
+- Record types are normalized by connectivity, so ligands, waters and ions
+  written as `ATOM` still match `ligand`, `water` and `ion`.
+
+Periodic images are not unwrapped, so make molecules whole first, for
+example with `gmx trjconv -pbc mol`.
+
 ## Hydrogens
 
 H-bond angles are checked only when the input has explicit hydrogens. For
@@ -168,5 +192,7 @@ and an explanation of each disagreement are in
 ## License
 
 MIT. `model.zig`, `parser.zig`, `gzip.zig` and `selection.zig` are adapted
-from [`zcontact`](https://github.com/N283T/zcontact). The embedded
+from [`zcontact`](https://github.com/N283T/zcontact), and the trajectory
+readers in `src/traj/` from [`ztraj`](https://github.com/N283T/ztraj). The
+XTC decoder is BSD 2-Clause (xdrfile/mdtraj); see `THIRD_PARTY_NOTICES.md`. The embedded
 standard-residue subset is from the wwPDB CCD (CC0).

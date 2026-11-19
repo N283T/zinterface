@@ -14,6 +14,7 @@ pub const output = @import("output.zig");
 pub const analysis = @import("analysis.zig");
 pub const sdf = @import("sdf.zig");
 pub const aromaticity = @import("aromaticity.zig");
+pub const traj = @import("traj/root.zig");
 
 test {
     @import("std").testing.refAllDecls(@This());

@@ -115,10 +115,6 @@ pub const Topology = struct {
 
 const PendingBond = struct { a: u32, b: u32, order: u8, aromatic: bool };
 
-fn isWaterName(name: []const u8) bool {
-    return std.mem.eql(u8, name, "HOH") or std.mem.eql(u8, name, "WAT") or std.mem.eql(u8, name, "DOD") or std.mem.eql(u8, name, "H2O");
-}
-
 fn perceivable(el: Element) bool {
     return !el.isMetal();
 }
@@ -185,7 +181,7 @@ pub fn build(allocator: std.mem.Allocator, structure: *model.Structure, dict: *c
         for (list) |ai| if (elements[ai] == .H) {
             has_h = true;
         };
-        r.* = .{ .atoms = list, .component = dict.get(atoms[list[0]].residue_name.slice()), .has_hydrogens = has_h };
+        r.* = .{ .atoms = list, .component = dict.get(model.templateName(atoms[list[0]].residue_name.slice())), .has_hydrogens = has_h };
     }
 
     const template_atom = try allocator.alloc(?u16, n);
@@ -258,7 +254,7 @@ pub fn build(allocator: std.mem.Allocator, structure: *model.Structure, dict: *c
         var subset = std.ArrayListUnmanaged(u32).empty;
         defer subset.deinit(allocator);
         for (atoms, 0..) |a, i| {
-            if (elements[i] == .H or !perceivable(elements[i]) or isWaterName(a.residue_name.slice())) continue;
+            if (elements[i] == .H or !perceivable(elements[i]) or model.isWaterName(a.residue_name.slice())) continue;
             // Docking poses (--ligand) are non-covalent by construction: a
             // short contact to them is a clash, never a bond.
             if (std.mem.eql(u8, a.internal_chain.slice(), isolated_chain)) continue;
@@ -352,11 +348,20 @@ pub fn build(allocator: std.mem.Allocator, structure: *model.Structure, dict: *c
         h_count[i] -|= links;
     }
 
-    // Promote linked peptide/nucleotide HETATM residues to polymer records.
+    // Normalize record types by connectivity so that selections behave the
+    // same for deposited files and MD topologies (which write everything as
+    // ATOM): linked peptide/nucleotide residues are polymer (e.g. MSE in
+    // mmCIF), while unlinked residues that are not amino acids/nucleotides
+    // (ligands, waters, ions) are hetero.
     for (residues) |res| {
-        const comp = res.component orelse continue;
-        if (comp.kind == .other or !res.polymer_linked) continue;
-        for (res.atoms) |ai| structure.atoms.items[ai].record = .atom;
+        const comp_kind: ccd.Kind = if (res.component) |c| c.kind else .other;
+        const record: @TypeOf(structure.atoms.items[0].record) = if (comp_kind != .other and res.polymer_linked)
+            .atom
+        else if (comp_kind == .other and !res.polymer_linked)
+            .hetatm
+        else
+            continue;
+        for (res.atoms) |ai| structure.atoms.items[ai].record = record;
     }
 
     return .{

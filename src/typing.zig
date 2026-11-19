@@ -78,10 +78,6 @@ const Builder = struct {
     }
 };
 
-fn isWaterName(name: []const u8) bool {
-    return std.mem.eql(u8, name, "HOH") or std.mem.eql(u8, name, "WAT") or std.mem.eql(u8, name, "DOD") or std.mem.eql(u8, name, "H2O");
-}
-
 fn heavyNeighbors(t: *const Topology, atom: u32, buf: []u32) []u32 {
     var n: usize = 0;
     for (t.bonded(atom)) |nb| {
@@ -303,7 +299,7 @@ pub fn perceive(allocator: std.mem.Allocator, structure: *const model.Structure,
         const el = t.elements[i];
         const resname = atoms[i].residue_name.slice();
         var f = Flags{};
-        f.water = isWaterName(resname);
+        f.water = model.isWaterName(resname);
         f.metal = el.isMetal();
         f.aromatic = t.template_aromatic[i];
         var buf: [8]u32 = undefined;
@@ -384,7 +380,7 @@ pub fn perceive(allocator: std.mem.Allocator, structure: *const model.Structure,
 }
 
 fn isHistidine(name: []const u8) bool {
-    return std.mem.eql(u8, name, "HIS") or std.mem.eql(u8, name, "HID") or std.mem.eql(u8, name, "HIE") or std.mem.eql(u8, name, "HIP");
+    return std.mem.eql(u8, model.templateName(name), "HIS");
 }
 
 fn isAromaticBonded(t: *const Topology, atom: u32) bool {

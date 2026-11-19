@@ -36,6 +36,10 @@ const Config = struct {
     quiet: bool = false,
     strip_hydrogens: bool = false,
     ligand: ?[]const u8 = null,
+    traj: ?[]const u8 = null,
+    stride: u32 = 1,
+    first_frame: u32 = 1,
+    last_frame: ?u32 = null,
     select1_set: bool = false,
 };
 
@@ -63,6 +67,11 @@ fn usage(program: []const u8) void {
         \\                       placed into the structure one at a time; the
         \\                       model column then holds the pose number and
         \\                       --select1 defaults to resname:UNL
+        \\  --traj PATH          MD trajectory (XTC or DCD) for the topology given as
+        \\                       the structure; every frame is analysed and the
+        \\                       model column holds the 1-based frame number
+        \\  --stride N           Analyse every Nth frame (default: 1)
+        \\  --first N, --last N  1-based frame range (inclusive)
         \\  --select1 EXPR       First side (default: ligand)
         \\  --select2 EXPR       Second side (default: polymer)
         \\  --select EXPR        Same selection for both sides (all pairs within it)
@@ -98,8 +107,9 @@ fn usage(program: []const u8) void {
         \\  {s} --select1 chain:A --select2 chain:B --residue complex.cif
         \\  {s} --ligand poses.sdf receptor.pdb
         \\  {s} --model all --occupancy nmr_ensemble.pdb
+        \\  {s} --traj md.xtc --select1 resname:LIG --select2 protein --occupancy top.pdb
         \\
-    , .{ build_options.version, program, program, program, program, program, program, program });
+    , .{ build_options.version, program, program, program, program, program, program, program, program });
 }
 
 fn fail(comptime format: []const u8, args: anytype) noreturn {
@@ -189,6 +199,13 @@ fn parseArgs(args: []const []const u8, env_ccd: ?[]const u8) ?Config {
             config.output = needValue(args, &i, arg);
         } else if (std.mem.eql(u8, arg, "--ligand")) {
             config.ligand = needValue(args, &i, arg);
+        } else if (std.mem.eql(u8, arg, "--traj")) {
+            config.traj = needValue(args, &i, arg);
+        } else if (std.mem.eql(u8, arg, "--stride") or std.mem.eql(u8, arg, "--first") or std.mem.eql(u8, arg, "--last")) {
+            const v = needValue(args, &i, arg);
+            const n = std.fmt.parseInt(u32, v, 10) catch fail("invalid {s} '{s}'", .{ arg, v });
+            if (n == 0) fail("{s} must be >= 1", .{arg});
+            if (std.mem.eql(u8, arg, "--stride")) config.stride = n else if (std.mem.eql(u8, arg, "--first")) config.first_frame = n else config.last_frame = n;
         } else if (std.mem.eql(u8, arg, "--no-hydrogens")) {
             config.strip_hydrogens = true;
         } else if (std.mem.eql(u8, arg, "-q") or std.mem.eql(u8, arg, "--quiet")) {
@@ -208,6 +225,8 @@ fn parseArgs(args: []const []const u8, env_ccd: ?[]const u8) ?Config {
         config.n_ccd = 1;
     };
     if (config.ligand != null and config.model == 0) fail("--ligand cannot be combined with --model all", .{});
+    if (config.traj != null and (config.ligand != null or config.model == 0)) fail("--traj cannot be combined with --ligand or --model all", .{});
+    if (config.last_frame) |l| if (l < config.first_frame) fail("--last must be >= --first", .{});
     if (config.ligand != null and !config.select1_set) config.select1 = "resname:" ++ zi.sdf.residue_name;
     zi.selection.validate(config.select1) catch fail("invalid selection '{s}'", .{config.select1});
     zi.selection.validate(config.select2) catch fail("invalid selection '{s}'", .{config.select2});
@@ -320,6 +339,33 @@ fn processFile(allocator: std.mem.Allocator, config: *const Config, ccd: *const 
         for (poses.molecules, 1..) |*mol, pose| {
             try dict.map.put(dict.arena.allocator(), zi.sdf.residue_name, mol.component);
             const s = try zi.analysis.withMolecule(allocator, &base, mol, @intCast(pose), config.strip_hydrogens);
+            var analysis = try zi.analysis.Analysis.init(allocator, s, &dict);
+            defer analysis.deinit();
+            try emitter.emit(&analysis);
+        }
+    } else if (config.traj) |traj_path| {
+        // Hydrogens are stripped per frame, after coordinates are assigned,
+        // so the topology keeps the trajectory's atom order.
+        var topo_options = options;
+        topo_options.strip_hydrogens = false;
+        var base = try zi.analysis.loadStructure(allocator, source, format, topo_options);
+        defer base.deinit(allocator);
+        var dict = try zi.analysis.prepareDictionary(allocator, &base, ccd.slice());
+        defer dict.deinit();
+        const io = std.Io.Threaded.global_single_threaded.io();
+        var reader = try zi.traj.Reader.open(io, allocator, traj_path);
+        defer reader.deinit();
+        if (reader.nAtoms() != base.atoms.items.len) {
+            std.debug.print("Error: trajectory has {d} atoms but the topology has {d} (after altloc resolution)\n", .{ reader.nAtoms(), base.atoms.items.len });
+            return error.TrajectoryAtomCountMismatch;
+        }
+        var frame_number: u32 = 0;
+        while (try reader.next()) |frame| {
+            frame_number += 1;
+            if (frame_number < config.first_frame) continue;
+            if (config.last_frame) |l| if (frame_number > l) break;
+            if ((frame_number - config.first_frame) % config.stride != 0) continue;
+            const s = try zi.analysis.withFrame(allocator, &base, frame.x, frame.y, frame.z, frame_number, config.strip_hydrogens);
             var analysis = try zi.analysis.Analysis.init(allocator, s, &dict);
             defer analysis.deinit();
             try emitter.emit(&analysis);

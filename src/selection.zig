@@ -26,9 +26,9 @@ fn matchesClause(atom: model.Atom, clause: []const u8) bool {
         } else if (std.ascii.eqlIgnoreCase(clause, "hetero")) {
             if (atom.record != .hetatm) return false;
         } else if (std.ascii.eqlIgnoreCase(clause, "water")) {
-            if (!isWater(atom.residue_name.slice())) return false;
+            if (!model.isWaterName(atom.residue_name.slice())) return false;
         } else if (std.ascii.eqlIgnoreCase(clause, "ligand")) {
-            if (atom.record != .hetatm or isWater(atom.residue_name.slice())) return false;
+            if (atom.record != .hetatm or model.isWaterName(atom.residue_name.slice())) return false;
         } else if (std.ascii.eqlIgnoreCase(clause, "heavy")) {
             if (std.ascii.eqlIgnoreCase(atom.element.slice(), "H") or std.ascii.eqlIgnoreCase(atom.element.slice(), "D")) return false;
         } else if (std.ascii.eqlIgnoreCase(clause, "backbone")) {
@@ -108,11 +108,6 @@ fn isAminoAcid(name: []const u8) bool {
     };
     for (names) |candidate| if (std.ascii.eqlIgnoreCase(name, candidate)) return true;
     return false;
-}
-
-fn isWater(name: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(name, "HOH") or std.ascii.eqlIgnoreCase(name, "WAT") or
-        std.ascii.eqlIgnoreCase(name, "H2O") or std.ascii.eqlIgnoreCase(name, "DOD");
 }
 
 fn isBackbone(name: []const u8) bool {

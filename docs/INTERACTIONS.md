@@ -16,6 +16,10 @@ the current defaults.
    are embedded in the binary. Other components (ligands, modified residues)
    are loaded from `--ccd` / `$ZINTERFACE_CCD`. The full `components.cif.gz`
    works, and so does a single-component CIF.
+   MD force-field residue names are mapped to their standard component
+   first: HID, HIE, HIP, HSD, HSE and HSP become HIS; CYX and CYM become CYS;
+   ASH becomes ASP; GLH becomes GLU; LYN becomes LYS; and water models (SOL,
+   WAT, TIP3, …) become HOH.
 3. **Topology.**
    - Intra-residue bonds and bond orders come from the template, with atoms
      matched by name.
@@ -29,9 +33,12 @@ the current defaults.
    - Metals and waters never get perceived bonds, and neither do `--ligand`
      poses: a pose is non-covalent by construction, so a short contact to it
      is reported as a clash.
-   - HETATM residues whose component is a peptide or nucleotide linker, and
-     that are covalently linked into a chain, are treated as polymer (for
-     example MSE in mmCIF).
+   - Record types are normalized by connectivity. Peptide or nucleotide
+     residues covalently linked into a chain are polymer (`ATOM`), for example
+     MSE in mmCIF. Unlinked residues whose component is neither an amino acid
+     nor a nucleotide are hetero (`HETATM`), so ligands, waters and ions in
+     MD topologies written entirely as `ATOM` still match `ligand`, `water`
+     and `ion`.
 4. **Hydrogen counts.**
    - If a residue contains any hydrogen, the explicit hydrogens are used.
    - Otherwise the template-implied count is used.

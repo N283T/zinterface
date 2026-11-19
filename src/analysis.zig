@@ -147,6 +147,27 @@ pub fn fromSource(allocator: std.mem.Allocator, source: []const u8, format: pars
     return analysis;
 }
 
+/// Copy of `base` with coordinates from a trajectory frame (Å) and the model
+/// number set to `frame_number`. The trajectory must list atoms in the same
+/// order as `base`. With `strip_hydrogens`, hydrogens are dropped after the
+/// coordinates are assigned.
+pub fn withFrame(allocator: std.mem.Allocator, base: *const model.Structure, x: []const f32, y: []const f32, z: []const f32, frame_number: u32, strip_hydrogens: bool) !model.Structure {
+    if (x.len != base.atoms.items.len) return error.TrajectoryAtomCountMismatch;
+    var s = model.Structure{};
+    errdefer s.deinit(allocator);
+    try s.atoms.ensureTotalCapacity(allocator, base.atoms.items.len);
+    for (base.atoms.items, 0..) |a, i| {
+        if (strip_hydrogens and isHydrogen(a)) continue;
+        var b = a;
+        b.x = x[i];
+        b.y = y[i];
+        b.z = z[i];
+        b.model = frame_number;
+        s.atoms.appendAssumeCapacity(b);
+    }
+    return s;
+}
+
 /// Split a multi-model structure (parsed with model 0) into one structure
 /// per model, in order of first appearance. The caller owns the result.
 pub fn splitModels(allocator: std.mem.Allocator, all: *const model.Structure) ![]model.Structure {

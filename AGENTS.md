@@ -20,6 +20,8 @@
 
 - Sibling repositories live under `$HOME/ghq/github.com/N283T` (`zsasa`, `zcontact`, `zhyd`, ...).
 - `model.zig`, `parser.zig`, `gzip.zig` and `selection.zig` were copied from `zcontact` (MIT, same author).
+- `src/traj/` (XTC/DCD readers) was copied from `ztraj` rather than depending on it. The XDR/XTC
+  decoder is BSD-2 (xdrfile/mdtraj); see `THIRD_PARTY_NOTICES.md`.
 - Keep this repository self-contained: do not import sibling projects as libraries.
 - Hydrogen placement is out of scope; recommend `zhyd` (reduce port) for adding hydrogens.
 

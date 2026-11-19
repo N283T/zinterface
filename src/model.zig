@@ -95,3 +95,31 @@ test "PDB element inference respects atom-name alignment" {
     try std.testing.expectEqualStrings("CL", (try inferPdbElement("CL  ", true)).slice());
     try std.testing.expectEqualStrings("H", (try inferPdbElement("1HG ", false)).slice());
 }
+
+/// Water residue names, including common MD force-field spellings.
+pub fn isWaterName(name: []const u8) bool {
+    const names = [_][]const u8{ "HOH", "WAT", "DOD", "H2O", "SOL", "TIP", "TIP3", "TIP4", "TIP5", "T3P", "T4P", "T5P", "SPC", "SPCE", "TP3", "TP4" };
+    for (names) |w| if (std.ascii.eqlIgnoreCase(name, w)) return true;
+    return false;
+}
+
+/// CCD component id for a residue name, mapping MD force-field variants
+/// (protonation states, disulfide cysteine, water models) to the standard
+/// component. Atom names still have to match the CCD to use its bonds.
+pub fn templateName(name: []const u8) []const u8 {
+    const Alias = struct { []const u8, []const u8 };
+    const aliases = [_]Alias{
+        .{ "HID", "HIS" }, .{ "HIE", "HIS" }, .{ "HIP", "HIS" }, .{ "HSD", "HIS" }, .{ "HSE", "HIS" }, .{ "HSP", "HIS" },
+        .{ "CYX", "CYS" }, .{ "CYM", "CYS" }, .{ "ASH", "ASP" }, .{ "GLH", "GLU" }, .{ "LYN", "LYS" },
+    };
+    for (aliases) |a| if (std.ascii.eqlIgnoreCase(name, a[0])) return a[1];
+    if (isWaterName(name)) return "HOH";
+    return name;
+}
+
+test "MD residue aliases" {
+    try std.testing.expectEqualStrings("HIS", templateName("HIE"));
+    try std.testing.expectEqualStrings("HOH", templateName("SOL"));
+    try std.testing.expectEqualStrings("ATP", templateName("ATP"));
+    try std.testing.expect(isWaterName("TIP3"));
+}

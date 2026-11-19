@@ -168,14 +168,14 @@ pub fn writeInteractions(table: *Table, structure: *const model.Structure, recor
         const r1 = residueValues(a);
         const r2 = residueValues(b);
         try table.row(&.{
-            .{ .str = @tagName(r.kind) },                                     if (std.mem.eql(u8, detail, ".")) .none else .{ .str = detail },
-            .{ .int = a.model },                                              r1[0],
-            r1[1],                                                            r1[2],
-            r1[3],                                                            .{ .atoms = .{ .structure = structure, .list = r.side1() } },
-            r2[0],                                                            r2[1],
-            r2[2],                                                            r2[3],
-            .{ .atoms = .{ .structure = structure, .list = r.side2() } },    .{ .float = .{ .v = r.distance } },
-            opt(r.angle),                                                     opt(r.angle2),
+            .{ .str = @tagName(r.kind) },                                 if (std.mem.eql(u8, detail, ".")) .none else .{ .str = detail },
+            .{ .int = a.model },                                          r1[0],
+            r1[1],                                                        r1[2],
+            r1[3],                                                        .{ .atoms = .{ .structure = structure, .list = r.side1() } },
+            r2[0],                                                        r2[1],
+            r2[2],                                                        r2[3],
+            .{ .atoms = .{ .structure = structure, .list = r.side2() } }, .{ .float = .{ .v = r.distance } },
+            opt(r.angle),                                                 opt(r.angle2),
             opt(r.offset),
         });
     }
@@ -222,14 +222,14 @@ pub fn writeFeatures(table: *Table, structure: *const model.Structure, t: *const
         const res = t.residues[t.residue_of[i]];
         const r = residueValues(a);
         try table.row(&.{
-            .{ .int = @intCast(i) },                                                        r[0],
-            r[1],                                                                           r[2],
-            r[3],                                                                           .{ .str = a.name.slice() },
-            .{ .str = a.element.slice() },                                                  .{ .flag = res.component != null and t.template_atom[i] != null },
-            .{ .int = f.h_count[i] },                                                       .{ .flag = fl.donor },
-            .{ .flag = fl.acceptor },                                                       .{ .flag = fl.hydrophobic },
-            .{ .flag = fl.aromatic },                                                       .{ .flag = fl.cation },
-            .{ .flag = fl.anion },                                                          .{ .flag = fl.halogen_donor },
+            .{ .int = @intCast(i) },       r[0],
+            r[1],                          r[2],
+            r[3],                          .{ .str = a.name.slice() },
+            .{ .str = a.element.slice() }, .{ .flag = res.component != null and t.template_atom[i] != null },
+            .{ .int = f.h_count[i] },      .{ .flag = fl.donor },
+            .{ .flag = fl.acceptor },      .{ .flag = fl.hydrophobic },
+            .{ .flag = fl.aromatic },      .{ .flag = fl.cation },
+            .{ .flag = fl.anion },         .{ .flag = fl.halogen_donor },
             .{ .flag = fl.metal },
         });
     }
@@ -290,12 +290,12 @@ pub const Occupancy = struct {
         for (self.map.keys(), self.map.values()) |k, v| {
             const total = @max(self.frames, 1);
             try table.row(&.{
-                .{ .str = @tagName(k.kind) },     .{ .str = k.r1.chain.slice() },
-                .{ .int = k.r1.resseq },          .{ .str = k.r1.icode.slice() },
-                .{ .str = k.r1.resname.slice() }, .{ .str = k.r2.chain.slice() },
-                .{ .int = k.r2.resseq },          .{ .str = k.r2.icode.slice() },
-                .{ .str = k.r2.resname.slice() }, .{ .int = v.frames },
-                .{ .int = total },                .{ .float = .{ .v = @as(f64, @floatFromInt(v.frames)) / @as(f64, @floatFromInt(total)), .decimals = 3 } },
+                .{ .str = @tagName(k.kind) },           .{ .str = k.r1.chain.slice() },
+                .{ .int = k.r1.resseq },                .{ .str = k.r1.icode.slice() },
+                .{ .str = k.r1.resname.slice() },       .{ .str = k.r2.chain.slice() },
+                .{ .int = k.r2.resseq },                .{ .str = k.r2.icode.slice() },
+                .{ .str = k.r2.resname.slice() },       .{ .int = v.frames },
+                .{ .int = total },                      .{ .float = .{ .v = @as(f64, @floatFromInt(v.frames)) / @as(f64, @floatFromInt(total)), .decimals = 3 } },
                 .{ .float = .{ .v = v.min_distance } },
             });
         }
