@@ -33,6 +33,10 @@ zig build test --summary all
 ./zig-out/bin/zinterface --help
 ```
 
+The first build fetches one build-time dependency, the `ztraj-io` module of
+[`ztraj`](https://github.com/N283T/ztraj) (XTC/DCD readers). The binary itself
+has no runtime dependencies.
+
 ## Ligand chemistry needs the CCD
 
 Standard amino acids, nucleotides and water are embedded in the binary. For
@@ -192,7 +196,8 @@ and an explanation of each disagreement are in
 ## License
 
 MIT. `model.zig`, `parser.zig`, `gzip.zig` and `selection.zig` are adapted
-from [`zcontact`](https://github.com/N283T/zcontact), and the trajectory
-readers in `src/traj/` from [`ztraj`](https://github.com/N283T/ztraj). The
-XTC decoder is BSD 2-Clause (xdrfile/mdtraj); see `THIRD_PARTY_NOTICES.md`. The embedded
+from [`zcontact`](https://github.com/N283T/zcontact), and the XTC/DCD
+readers come from the `ztraj-io` module of [`ztraj`](https://github.com/N283T/ztraj),
+fetched by `zig build`. Its XTC decoder is BSD 2-Clause (xdrfile/mdtraj); see
+`THIRD_PARTY_NOTICES.md`. The embedded
 standard-residue subset is from the wwPDB CCD (CC0).

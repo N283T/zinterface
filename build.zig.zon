@@ -1,6 +1,12 @@
 .{
     .name = .zinterface,
     .version = "0.1.0",
+    .dependencies = .{
+        .ztraj = .{
+            .url = "git+https://github.com/N283T/ztraj.git?ref=main#6c6c84a4e00d4859cf7dbc61357af610eb568b14",
+            .hash = "ztraj-0.8.0-gW3cDGadDwCwvhj_xt9fb9GHzvwTCfqkkTVLEjKaEhkU",
+        },
+    },
     .fingerprint = 0xd01c8554b672cc0d,
     .minimum_zig_version = "0.16.0",
     .paths = .{ "build.zig", "build.zig.zon", "src", "tests", "README.md", "LICENSE" },

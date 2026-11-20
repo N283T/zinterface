@@ -2,9 +2,10 @@
 
 ## XDR/XTC trajectory code (xdrfile / mdtraj)
 
-`src/traj/xdr.zig` and `src/traj/xtc_format.zig` were copied from
-[ztraj](https://github.com/N283T/ztraj) (MIT), which integrated them from
-zxdrfile v0.4.0, a Zig port of the xdrfile implementation in mdtraj. They are
+The XTC reader is linked from the `ztraj-io` module of
+[ztraj](https://github.com/N283T/ztraj) (MIT), a build dependency. Its
+`src/io/xdr.zig` and `src/io/xtc_format.zig` were integrated from zxdrfile
+v0.4.0, a Zig port of the xdrfile implementation in mdtraj, and are
 distributed under the BSD 2-Clause License:
 
 BSD 2-Clause License

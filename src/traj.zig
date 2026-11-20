@@ -1,12 +1,13 @@
-//! Trajectory readers (XTC, DCD) copied from ztraj (MIT, same author); the
-//! XDR/XTC decoder is derived from xdrfile/mdtraj (BSD 2-Clause), see
+//! Trajectory input (XTC, DCD) through ztraj's `ztraj-io` module. The XDR/XTC
+//! decoder there is derived from xdrfile/mdtraj (BSD 2-Clause), see
 //! THIRD_PARTY_NOTICES.md. Coordinates are returned in Å.
 
-pub const types = @import("types.zig");
-pub const xtc = @import("xtc.zig");
-pub const dcd = @import("dcd.zig");
-
 const std = @import("std");
+const zio = @import("ztraj-io");
+
+pub const types = zio.types;
+pub const xtc = zio.xtc;
+pub const dcd = zio.dcd;
 
 /// XTC or DCD reader chosen by file extension.
 pub const Reader = union(enum) {

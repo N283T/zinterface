@@ -20,9 +20,11 @@
 
 - Sibling repositories live under `$HOME/ghq/github.com/N283T` (`zsasa`, `zcontact`, `zhyd`, ...).
 - `model.zig`, `parser.zig`, `gzip.zig` and `selection.zig` were copied from `zcontact` (MIT, same author).
-- `src/traj/` (XTC/DCD readers) was copied from `ztraj` rather than depending on it. The XDR/XTC
-  decoder is BSD-2 (xdrfile/mdtraj); see `THIRD_PARTY_NOTICES.md`.
-- Keep this repository self-contained: do not import sibling projects as libraries.
+- XTC/DCD readers come from `ztraj` as a package dependency: only its `ztraj-io` module, with
+  `.io_only = true` so ztraj never fetches its lazy `zsasa` dependency. `src/traj.zig` wraps
+  it. The XDR/XTC decoder is BSD-2 (xdrfile/mdtraj); see `THIRD_PARTY_NOTICES.md`.
+- Otherwise keep this repository self-contained: depend on a sibling only through a module that
+  pulls in nothing beyond what zinterface uses (as with `ztraj-io`); copy small pieces instead.
 - Hydrogen placement is out of scope; recommend `zhyd` (reduce port) for adding hydrogens.
 
 ## Engineering priorities
@@ -32,5 +34,5 @@
 - Deterministic, script-friendly TSV output and stable exit codes.
 - Zig 0.16.0. The CI workflow is disabled on GitHub for now (re-enable with
   `gh workflow enable CI`); before every commit run the local check
-  `zig fmt --check build.zig build.zig.zon src/*.zig src/traj/*.zig tests/*.zig && zig build test --summary all`.
+  `zig fmt --check build.zig build.zig.zon src/*.zig tests/*.zig && zig build test --summary all`.
 - The GitHub repository is private for now.
