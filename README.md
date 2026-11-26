@@ -25,7 +25,7 @@ The exact definitions are in [docs/INTERACTIONS.md](docs/INTERACTIONS.md).
 
 ## Build
 
-The tested toolchain is Zig 0.16.0.
+The tested toolchain is Zig 0.17.1.
 
 ```sh
 zig build -Doptimize=ReleaseFast

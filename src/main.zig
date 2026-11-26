@@ -128,7 +128,7 @@ fn parseKinds(list: []const u8, set: *zi.interactions.KindSet) void {
     while (it.next()) |raw| {
         const name = std.mem.trim(u8, raw, " ");
         if (std.mem.eql(u8, name, "all")) {
-            set.* = zi.interactions.KindSet.initFull();
+            set.* = zi.interactions.KindSet.full;
             continue;
         }
         const kind = std.meta.stringToEnum(zi.interactions.Kind, name) orelse fail("unknown interaction type '{s}'", .{name});
@@ -138,8 +138,8 @@ fn parseKinds(list: []const u8, set: *zi.interactions.KindSet) void {
 
 fn listParams() void {
     const defaults = zi.interactions.Params{};
-    inline for (@typeInfo(zi.interactions.Params).@"struct".fields) |f| {
-        printStdout("{s}\t{any}\n", .{ f.name, @field(defaults, f.name) });
+    inline for (@typeInfo(zi.interactions.Params).@"struct".field_names) |name| {
+        printStdout("{s}\t{any}\n", .{ name, @field(defaults, name) });
     }
 }
 
@@ -168,7 +168,7 @@ fn parseArgs(args: []const []const u8, env_ccd: ?[]const u8) ?Config {
             config.select2 = config.select1;
             config.select1_set = true;
         } else if (std.mem.eql(u8, arg, "--types")) {
-            config.kinds = .initEmpty();
+            config.kinds = .empty;
             parseKinds(needValue(args, &i, arg), &config.kinds);
         } else if (std.mem.eql(u8, arg, "--add-types")) {
             parseKinds(needValue(args, &i, arg), &config.kinds);
@@ -462,13 +462,13 @@ fn runBatch(allocator: std.mem.Allocator, config: Config) !bool {
     var manifest = manifest_file.writer(io, &manifest_buffer);
     try manifest.interface.writeAll("input\toutput\tstatus\terror\n");
 
-    const suffix = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ @tagName(config.format), @tagName(config.encoding) });
+    const suffix = try allocator.print("{s}.{s}", .{ @tagName(config.format), @tagName(config.encoding) });
     defer allocator.free(suffix);
     var failed: usize = 0;
     for (names.items, 0..) |name, k| {
         const in_path = try std.fs.path.join(allocator, &.{ config.input, name });
         defer allocator.free(in_path);
-        const out_name = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ name, suffix });
+        const out_name = try allocator.print("{s}.{s}", .{ name, suffix });
         defer allocator.free(out_name);
         var buffer: [64 * 1024]u8 = undefined;
         const out_file = try out_dir.createFile(io, out_name, .{});

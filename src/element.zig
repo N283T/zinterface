@@ -42,8 +42,9 @@ pub const Element = enum(u8) {
         }
         const s = buf[0..len];
         if (std.mem.eql(u8, s, "D")) return .H;
-        inline for (@typeInfo(Element).@"enum".fields) |f| {
-            if (std.mem.eql(u8, s, f.name)) return @enumFromInt(f.value);
+        const info = @typeInfo(Element).@"enum";
+        inline for (info.field_names, info.field_values) |name, value| {
+            if (std.mem.eql(u8, s, name)) return @fromBackingInt(@intCast(value));
         }
         for (other_metals) |m| if (std.mem.eql(u8, s, m)) return .Other_metal;
         return .Other;

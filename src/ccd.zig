@@ -229,8 +229,8 @@ fn parseBlock(allocator: std.mem.Allocator, body: []const u8) !Component {
 
     const type_text = comp_t.get(0, comp_t.column("_chem_comp.type"));
     var kind: Kind = .other;
-    if (std.ascii.indexOfIgnoreCase(type_text, "PEPTIDE") != null and std.ascii.indexOfIgnoreCase(type_text, "LINKING") != null) kind = .peptide;
-    if ((std.ascii.indexOfIgnoreCase(type_text, "RNA") != null or std.ascii.indexOfIgnoreCase(type_text, "DNA") != null) and std.ascii.indexOfIgnoreCase(type_text, "LINKING") != null) kind = .nucleotide;
+    if (std.ascii.findIgnoreCase(type_text, "PEPTIDE") != null and std.ascii.findIgnoreCase(type_text, "LINKING") != null) kind = .peptide;
+    if ((std.ascii.findIgnoreCase(type_text, "RNA") != null or std.ascii.findIgnoreCase(type_text, "DNA") != null) and std.ascii.findIgnoreCase(type_text, "LINKING") != null) kind = .nucleotide;
 
     const atoms = try allocator.alloc(Atom, n_atoms);
     const name_c = atoms_t.column("_chem_comp_atom.atom_id");
