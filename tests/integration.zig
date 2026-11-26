@@ -61,7 +61,7 @@ fn hexagon(names: [6][]const u8, res: []const u8, chain: u8, seq: i32, center: [
 const phe_ring = [6][]const u8{ "CG", "CD1", "CE1", "CZ", "CE2", "CD2" };
 
 fn all() zi.interactions.KindSet {
-    return zi.interactions.KindSet.initFull();
+    return zi.interactions.KindSet.full;
 }
 
 test "salt bridge between lysine and aspartate" {

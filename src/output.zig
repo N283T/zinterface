@@ -280,7 +280,7 @@ pub const Occupancy = struct {
             pub fn lessThan(c: @This(), ia: usize, ib: usize) bool {
                 const a = c.keys[ia];
                 const b = c.keys[ib];
-                if (a.kind != b.kind) return @intFromEnum(a.kind) < @intFromEnum(b.kind);
+                if (a.kind != b.kind) return @backingInt(a.kind) < @backingInt(b.kind);
                 if (lessResidue(a.r1, b.r1)) return true;
                 if (lessResidue(b.r1, a.r1)) return false;
                 return lessResidue(a.r2, b.r2);

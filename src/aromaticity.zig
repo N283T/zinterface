@@ -59,7 +59,7 @@ pub fn perceive(a: std.mem.Allocator, atoms: []ccd.Atom, bonds: []ccd.Bond) !voi
             if (x == edge.a) break;
             x = parent[x];
         }
-        var key: [6]u16 = .{std.math.maxInt(u16)} ** 6;
+        var key: [6]u16 = @splat(std.math.maxInt(u16));
         @memcpy(key[0..size], ring);
         std.mem.sort(u16, key[0..size], {}, std.sort.asc(u16));
         if (seen.contains(key)) continue;

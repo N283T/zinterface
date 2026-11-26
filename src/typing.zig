@@ -465,7 +465,7 @@ fn findRings(allocator: std.mem.Allocator, b: *Builder, t: *const Topology) !voi
                 if (x == u) break;
                 x = parent[x];
             }
-            var key: [6]u32 = .{std.math.maxInt(u32)} ** 6;
+            var key: [6]u32 = @splat(std.math.maxInt(u32));
             @memcpy(key[0..size], cycle[0..size]);
             std.mem.sort(u32, key[0..size], {}, std.sort.asc(u32));
             if (seen.contains(key)) continue;

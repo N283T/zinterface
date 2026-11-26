@@ -97,9 +97,10 @@ pub const Params = struct {
         const eq = std.mem.indexOfScalar(u8, assignment, '=') orelse return error.InvalidParam;
         const name = std.mem.trim(u8, assignment[0..eq], " ");
         const value = std.mem.trim(u8, assignment[eq + 1 ..], " ");
-        inline for (@typeInfo(Params).@"struct".fields) |f| {
-            if (std.mem.eql(u8, f.name, name)) {
-                @field(self, f.name) = switch (f.type) {
+        const info = @typeInfo(Params).@"struct";
+        inline for (info.field_names, info.field_types) |field_name, field_type| {
+            if (std.mem.eql(u8, field_name, name)) {
+                @field(self, field_name) = switch (field_type) {
                     f64 => try std.fmt.parseFloat(f64, value),
                     u8 => try std.fmt.parseInt(u8, value, 10),
                     else => unreachable,
@@ -492,7 +493,7 @@ fn waterLeg(ctx: *const Ctx, polar: u32, water: u32) bool {
 }
 
 fn kindRank(k: Kind) u8 {
-    return @intFromEnum(k);
+    return @backingInt(k);
 }
 
 fn lessThan(_: void, a: Record, b: Record) bool {
