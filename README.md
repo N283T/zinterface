@@ -201,3 +201,4 @@ readers come from the `ztraj-io` module of [`ztraj`](https://github.com/N283T/zt
 fetched by `zig build`. Its XTC decoder is BSD 2-Clause (xdrfile/mdtraj); see
 `THIRD_PARTY_NOTICES.md`. The embedded
 standard-residue subset is from the wwPDB CCD (CC0).
+
