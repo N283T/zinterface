@@ -4,19 +4,17 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    // Only ztraj's I/O module (XTC/DCD readers); `io_only` keeps ztraj from
-    // requesting its lazy zsasa dependency.
-    const ztraj = b.dependency("ztraj", .{
+    // Standalone trajectory I/O (XTC/DCD readers) from zbiokit-commons.
+    const commons = b.dependency("zbiokit_commons", .{
         .target = target,
         .optimize = optimize,
-        .io_only = true,
     });
 
     const mod = b.addModule("zinterface", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "ztraj-io", .module = ztraj.module("ztraj-io") }},
+        .imports = &.{.{ .name = "zbiokit_traj", .module = commons.module("traj") }},
     });
     const options = b.addOptions();
     options.addOption([]const u8, "version", "0.1.0");
