@@ -473,3 +473,48 @@ test "XTC trajectory frames match the topology and drive the analysis" {
     try std.testing.expectEqual(@as(u32, 38), frames);
     try std.testing.expectError(error.TrajectoryAtomCountMismatch, zi.analysis.withFrame(allocator, &base, &.{0}, &.{0}, &.{0}, 1, false));
 }
+
+test "pocket table writes TSV and JSON with interaction kind tags" {
+    const allocator = std.testing.allocator;
+    const atoms = [_]A{
+        .{ .name = "CE", .res = "LYS", .chain = 'A', .seq = 1, .x = 0, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "NZ", .res = "LYS", .chain = 'A', .seq = 1, .x = 1.5, .y = 0, .z = 0, .el = "N" },
+        .{ .name = "CB", .res = "ASP", .chain = 'B', .seq = 1, .x = 8.0, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "CG", .res = "ASP", .chain = 'B', .seq = 1, .x = 6.5, .y = 0, .z = 0, .el = "C" },
+        .{ .name = "OD1", .res = "ASP", .chain = 'B', .seq = 1, .x = 5.8, .y = 1.0, .z = 0, .el = "O" },
+        .{ .name = "OD2", .res = "ASP", .chain = 'B', .seq = 1, .x = 5.8, .y = -1.0, .z = 0, .el = "O" },
+        .{ .name = "CA", .res = "GLY", .chain = 'B', .seq = 9, .x = 30.0, .y = 0, .z = 0, .el = "C" },
+    };
+    const text = try pdb(allocator, &atoms);
+    defer allocator.free(text);
+
+    var an = try zi.analysis.fromSource(allocator, text, .pdb, .{}, &.{});
+    defer an.deinit();
+    var recs = try an.detect("chain:A", "chain:B", .{}, all());
+    defer recs.deinit(allocator);
+    var pocket_res = try an.extractPocket("chain:A", "chain:B", 5.0, recs.items);
+    defer pocket_res.deinit(allocator);
+
+    try std.testing.expectEqual(@as(usize, 1), pocket_res.items.len);
+
+    var tsv_buf: [1024]u8 = undefined;
+    var tw: std.Io.Writer = .fixed(&tsv_buf);
+    var tsv = zi.output.Table{ .writer = &tw, .encoding = .tsv, .columns = &zi.output.pocket_columns };
+    try tsv.header();
+    try zi.output.writePocket(&tsv, &an.structure, pocket_res.items);
+    try std.testing.expect(std.mem.indexOf(u8, tw.buffered(), "\tB\t1\t.\tASP\t1\t") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tw.buffered(), "\tionic\n") != null);
+
+    var json_buf: [2048]u8 = undefined;
+    var jw: std.Io.Writer = .fixed(&json_buf);
+    try zi.output.beginJson(&jw, "0.1.0", "test.pdb", "pocket", &zi.output.pocket_columns);
+    var js = zi.output.Table{ .writer = &jw, .encoding = .json, .columns = &zi.output.pocket_columns };
+    try zi.output.writePocket(&js, &an.structure, pocket_res.items);
+    try zi.output.endJson(&jw, js.rows);
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, jw.buffered(), .{});
+    defer parsed.deinit();
+    const row = parsed.value.object.get("rows").?.array.items[0].object;
+    try std.testing.expectEqualStrings("ASP", row.get("resname").?.string);
+    try std.testing.expect(row.get("is_protein").?.bool);
+    try std.testing.expectEqualStrings("ionic", row.get("interactions").?.array.items[0].string);
+}

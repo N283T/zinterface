@@ -100,7 +100,7 @@ fn inList(name: []const u8, comptime list: []const []const u8) bool {
     return false;
 }
 
-fn isAminoAcid(name: []const u8) bool {
+pub fn isAminoAcid(name: []const u8) bool {
     const names = [_][]const u8{
         "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE",
         "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",

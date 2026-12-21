@@ -10,6 +10,7 @@ const Format = enum {
     residue,
     occupancy,
     features,
+    pocket,
 
     fn columns(self: Format) []const []const u8 {
         return switch (self) {
@@ -17,6 +18,7 @@ const Format = enum {
             .residue => &zi.output.residue_columns,
             .occupancy => &zi.output.occupancy_columns,
             .features => &zi.output.feature_columns,
+            .pocket => &zi.output.pocket_columns,
         };
     }
 };
@@ -32,6 +34,8 @@ const Config = struct {
     params: zi.interactions.Params = .{},
     kinds: zi.interactions.KindSet = zi.interactions.defaultKinds(),
     format: Format = .interactions,
+    pocket_radius: f64 = zi.pocket.default_radius,
+    threads: usize = 0,
     encoding: zi.output.Encoding = .tsv,
     quiet: bool = false,
     strip_hydrogens: bool = false,
@@ -84,12 +88,16 @@ fn usage(program: []const u8) void {
         \\  --residue            Residue-pair fingerprint instead of atom-level rows
         \\  --occupancy          Residue-pair occupancy across models or poses
         \\                       (frames with the interaction / total frames)
+        \\  --pocket             Binding-pocket residues of --select2 within
+        \\                       --pocket-radius of --select1, with interaction tags
+        \\  --pocket-radius R    Heavy-atom pocket cutoff in Å (default: 5.0)
         \\  --json               Write one JSON document instead of TSV
         \\  --features           Print per-atom chemical typing instead of interactions
         \\  --ccd PATH           CCD file (components.cif[.gz] or single-component CIF)
         \\                       for ligand chemistry; repeatable. Default: $ZINTERFACE_CCD
         \\  --no-hydrogens       Ignore hydrogens in the input (heavy-atom criteria)
         \\  --model N|all        1-based model number, or every model (default: 1)
+        \\  -t, --threads N      Worker threads for batch mode (default: 0 = auto)
         \\  -o, --output PATH    Write output to PATH instead of stdout
         \\  -q, --quiet          Suppress warnings on stderr
         \\  -h, --help           Show help
@@ -181,6 +189,15 @@ fn parseArgs(args: []const []const u8, env_ccd: ?[]const u8) ?Config {
             config.format = .features;
         } else if (std.mem.eql(u8, arg, "--occupancy")) {
             config.format = .occupancy;
+        } else if (std.mem.eql(u8, arg, "--pocket")) {
+            config.format = .pocket;
+        } else if (std.mem.eql(u8, arg, "--pocket-radius")) {
+            const v = needValue(args, &i, arg);
+            config.pocket_radius = std.fmt.parseFloat(f64, v) catch fail("invalid --pocket-radius '{s}'", .{v});
+            if (!(config.pocket_radius > 0.0) or !std.math.isFinite(config.pocket_radius)) fail("--pocket-radius must be > 0", .{});
+        } else if (std.mem.eql(u8, arg, "-t") or std.mem.eql(u8, arg, "--threads")) {
+            const v = needValue(args, &i, arg);
+            config.threads = std.fmt.parseInt(usize, v, 10) catch fail("invalid {s} '{s}'", .{ arg, v });
         } else if (std.mem.eql(u8, arg, "--json")) {
             config.encoding = .json;
         } else if (std.mem.eql(u8, arg, "--ccd")) {
@@ -286,6 +303,11 @@ const Emitter = struct {
             .residue => try zi.output.writeResidueFingerprint(self.allocator, &self.table, &analysis.structure, &analysis.topo, records.items),
             .occupancy => try self.occupancy.add(self.allocator, &analysis.structure, records.items),
             .interactions => try zi.output.writeInteractions(&self.table, &analysis.structure, records.items),
+            .pocket => {
+                var pocket_res = try analysis.extractPocket(config.select1, config.select2, config.pocket_radius, records.items);
+                defer pocket_res.deinit(self.allocator);
+                try zi.output.writePocket(&self.table, &analysis.structure, pocket_res.items);
+            },
             .features => unreachable,
         }
     }
@@ -425,9 +447,72 @@ fn isStructureFile(name: []const u8) bool {
     return false;
 }
 
+const BatchOutcome = struct {
+    ok: bool = false,
+    out_name: []u8 = "",
+    err_name: []const u8 = "",
+};
+
+fn processBatchItem(
+    allocator: std.mem.Allocator,
+    config: *const Config,
+    ccd: *const CcdSet,
+    out_dir_path: []const u8,
+    name: []const u8,
+    suffix: []const u8,
+) BatchOutcome {
+    var threaded: std.Io.Threaded = .init_single_threaded;
+    const io = threaded.io();
+
+    const in_path = std.fs.path.join(allocator, &.{ config.input, name }) catch |err|
+        return .{ .ok = false, .err_name = @errorName(err) };
+    defer allocator.free(in_path);
+
+    const out_name = allocator.print("{s}.{s}", .{ name, suffix }) catch |err|
+        return .{ .ok = false, .err_name = @errorName(err) };
+    const out_path = std.fs.path.join(allocator, &.{ out_dir_path, out_name }) catch |err| {
+        allocator.free(out_name);
+        return .{ .ok = false, .err_name = @errorName(err) };
+    };
+    defer allocator.free(out_path);
+
+    const out_file = std.Io.Dir.cwd().createFile(io, out_path, .{}) catch |err| {
+        allocator.free(out_name);
+        return .{ .ok = false, .err_name = @errorName(err) };
+    };
+    var buffer: [64 * 1024]u8 = undefined;
+    var writer = out_file.writer(io, &buffer);
+    var emitter = Emitter.init(allocator, config, &writer.interface);
+    defer emitter.deinit();
+    emitter.quiet_override = true;
+
+    const result = blk: {
+        emitter.begin(name) catch |err| break :blk err;
+        processFile(allocator, config, ccd, in_path, &emitter) catch |err| break :blk err;
+        break :blk emitter.finish();
+    };
+    const flushed = writer.interface.flush();
+    out_file.close(io);
+
+    if (result) |_| {
+        if (flushed) |_| {
+            return .{ .ok = true, .out_name = out_name };
+        } else |err| {
+            std.Io.Dir.cwd().deleteFile(io, out_path) catch {};
+            allocator.free(out_name);
+            return .{ .ok = false, .err_name = @errorName(err) };
+        }
+    } else |err| {
+        std.Io.Dir.cwd().deleteFile(io, out_path) catch {};
+        allocator.free(out_name);
+        return .{ .ok = false, .err_name = @errorName(err) };
+    }
+}
+
 /// Process every structure file in `config.input` (a directory), writing
 /// `<name>.<table>.<tsv|json>` per file into `config.output` plus `manifest.tsv`.
 /// Failures are recorded in the manifest and do not stop the batch.
+/// Output files and `manifest.tsv` are byte-for-byte deterministic regardless of `--threads`.
 fn runBatch(allocator: std.mem.Allocator, config: Config) !bool {
     const io = std.Io.Threaded.global_single_threaded.io();
     const out_dir_path = config.output orelse return error.MissingOutputDirectory;
@@ -454,6 +539,79 @@ fn runBatch(allocator: std.mem.Allocator, config: Config) !bool {
     }.lt);
 
     try std.Io.Dir.cwd().createDirPath(io, out_dir_path);
+
+    const suffix = try allocator.print("{s}.{s}", .{ @tagName(config.format), @tagName(config.encoding) });
+    defer allocator.free(suffix);
+
+    const outcomes = try allocator.alloc(BatchOutcome, names.items.len);
+    defer {
+        for (outcomes) |o| {
+            if (o.out_name.len > 0) allocator.free(o.out_name);
+        }
+        allocator.free(outcomes);
+    }
+    @memset(outcomes, .{});
+
+    const n_items = names.items.len;
+    const requested_threads: usize = if (config.threads == 0)
+        (if (n_items >= 2) (std.Thread.getCpuCount() catch 1) else 1)
+    else
+        config.threads;
+    const n_workers: usize = @max(@as(usize, 1), @min(requested_threads, @max(@as(usize, 1), n_items)));
+
+    if (n_workers <= 1) {
+        for (names.items, 0..) |name, k| {
+            outcomes[k] = processBatchItem(allocator, &config, &ccd, out_dir_path, name, suffix);
+            if (!config.quiet and (k + 1) % 100 == 0) std.debug.print("{d}/{d} structures\n", .{ k + 1, n_items });
+        }
+    } else {
+        var next_idx = std.atomic.Value(usize).init(0);
+        var done_count = std.atomic.Value(usize).init(0);
+        const Shared = struct {
+            allocator: std.mem.Allocator,
+            config: *const Config,
+            ccd: *const CcdSet,
+            out_dir_path: []const u8,
+            names: []const []u8,
+            suffix: []const u8,
+            outcomes: []BatchOutcome,
+            next_idx: *std.atomic.Value(usize),
+            done_count: *std.atomic.Value(usize),
+
+            fn run(s: *const @This()) void {
+                while (true) {
+                    const idx = s.next_idx.fetchAdd(1, .monotonic);
+                    if (idx >= s.names.len) break;
+                    s.outcomes[idx] = processBatchItem(s.allocator, s.config, s.ccd, s.out_dir_path, s.names[idx], s.suffix);
+                    const done = s.done_count.fetchAdd(1, .monotonic) + 1;
+                    if (!s.config.quiet and done % 100 == 0) std.debug.print("{d}/{d} structures\n", .{ done, s.names.len });
+                }
+            }
+        };
+        const shared: Shared = .{
+            .allocator = allocator,
+            .config = &config,
+            .ccd = &ccd,
+            .out_dir_path = out_dir_path,
+            .names = names.items,
+            .suffix = suffix,
+            .outcomes = outcomes,
+            .next_idx = &next_idx,
+            .done_count = &done_count,
+        };
+        const spawned = try allocator.alloc(std.Thread, n_workers - 1);
+        defer allocator.free(spawned);
+        var n_spawned: usize = 0;
+        defer for (spawned[0..n_spawned]) |t| t.join();
+        for (spawned) |*slot| {
+            slot.* = std.Thread.spawn(.{}, Shared.run, .{&shared}) catch break;
+            n_spawned += 1;
+        }
+        shared.run();
+        for (spawned[0..n_spawned]) |t| t.join();
+        n_spawned = 0;
+    }
+
     var out_dir = try std.Io.Dir.cwd().openDir(io, out_dir_path, .{});
     defer out_dir.close(io);
     var manifest_buffer: [16 * 1024]u8 = undefined;
@@ -462,36 +620,14 @@ fn runBatch(allocator: std.mem.Allocator, config: Config) !bool {
     var manifest = manifest_file.writer(io, &manifest_buffer);
     try manifest.interface.writeAll("input\toutput\tstatus\terror\n");
 
-    const suffix = try allocator.print("{s}.{s}", .{ @tagName(config.format), @tagName(config.encoding) });
-    defer allocator.free(suffix);
     var failed: usize = 0;
-    for (names.items, 0..) |name, k| {
-        const in_path = try std.fs.path.join(allocator, &.{ config.input, name });
-        defer allocator.free(in_path);
-        const out_name = try allocator.print("{s}.{s}", .{ name, suffix });
-        defer allocator.free(out_name);
-        var buffer: [64 * 1024]u8 = undefined;
-        const out_file = try out_dir.createFile(io, out_name, .{});
-        var writer = out_file.writer(io, &buffer);
-        var emitter = Emitter.init(allocator, &config, &writer.interface);
-        defer emitter.deinit();
-        emitter.quiet_override = true;
-        const result = blk: {
-            emitter.begin(name) catch |err| break :blk err;
-            processFile(allocator, &config, &ccd, in_path, &emitter) catch |err| break :blk err;
-            break :blk emitter.finish();
-        };
-        const flushed = writer.interface.flush();
-        out_file.close(io);
-        if (result) |_| {
-            try flushed;
-            try manifest.interface.print("{s}\t{s}\tok\t.\n", .{ name, out_name });
-        } else |err| {
+    for (names.items, outcomes) |name, o| {
+        if (o.ok) {
+            try manifest.interface.print("{s}\t{s}\tok\t.\n", .{ name, o.out_name });
+        } else {
             failed += 1;
-            out_dir.deleteFile(io, out_name) catch {};
-            try manifest.interface.print("{s}\t.\tfailed\t{s}\n", .{ name, @errorName(err) });
+            try manifest.interface.print("{s}\t.\tfailed\t{s}\n", .{ name, o.err_name });
         }
-        if (!config.quiet and (k + 1) % 100 == 0) std.debug.print("{d}/{d} structures\n", .{ k + 1, names.items.len });
     }
     try manifest.interface.flush();
     if (!config.quiet) std.debug.print("Batch: {d} structures, {d} failed\n", .{ names.items.len, failed });

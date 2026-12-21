@@ -6,6 +6,7 @@
 const std = @import("std");
 const model = @import("model.zig");
 const interactions = @import("interactions.zig");
+const pocket = @import("pocket.zig");
 const typing = @import("typing.zig");
 const Topology = @import("topology.zig").Topology;
 const Record = interactions.Record;
@@ -20,6 +21,8 @@ pub const Value = union(enum) {
     flag: bool,
     /// Atom names of a structure, comma-joined in TSV, an array in JSON.
     atoms: struct { structure: *const model.Structure, list: []const u32 },
+    /// Set of interaction kinds, comma-joined (or `.`) in TSV, string array in JSON.
+    kinds: interactions.KindSet,
     none,
 };
 
@@ -27,6 +30,7 @@ pub const interaction_columns = [_][]const u8{ "interaction", "detail", "model",
 pub const residue_columns = [_][]const u8{ "interaction", "model", "chain1", "resseq1", "icode1", "resname1", "chain2", "resseq2", "icode2", "resname2", "count", "min_distance_A" };
 pub const occupancy_columns = [_][]const u8{ "interaction", "chain1", "resseq1", "icode1", "resname1", "chain2", "resseq2", "icode2", "resname2", "frames", "total_frames", "fraction", "min_distance_A" };
 pub const feature_columns = [_][]const u8{ "index", "chain", "resseq", "icode", "resname", "atom", "element", "templated", "h_count", "donor", "acceptor", "hydrophobic", "aromatic", "cation", "anion", "halogen_donor", "metal" };
+pub const pocket_columns = [_][]const u8{ "model", "chain", "resseq", "icode", "resname", "is_protein", "n_contacts", "n_residue_atoms", "n_partner_atoms", "min_distance_A", "nearest_atom", "nearest_partner_atom", "interactions" };
 
 /// Streams rows of one table. In JSON mode the caller frames the document
 /// (see `beginJson`/`endJson`); rows are emitted as comma-separated objects.
@@ -81,6 +85,16 @@ fn writeTsvValue(w: *std.Io.Writer, v: Value) !void {
             if (k > 0) try w.writeByte(',');
             try w.writeAll(a.structure.atoms.items[ai].name.slice());
         },
+        .kinds => |ks| {
+            var first = true;
+            var it = ks.iterator();
+            while (it.next()) |kind| {
+                if (!first) try w.writeByte(',');
+                try w.writeAll(@tagName(kind));
+                first = false;
+            }
+            if (first) try w.writeByte('.');
+        },
         .none => try w.writeByte('.'),
     }
 }
@@ -96,6 +110,17 @@ fn writeJsonValue(w: *std.Io.Writer, v: Value) !void {
             for (a.list, 0..) |ai, k| {
                 if (k > 0) try w.writeAll(", ");
                 try writeJsonString(w, a.structure.atoms.items[ai].name.slice());
+            }
+            try w.writeByte(']');
+        },
+        .kinds => |ks| {
+            try w.writeByte('[');
+            var first = true;
+            var it = ks.iterator();
+            while (it.next()) |kind| {
+                if (!first) try w.writeAll(", ");
+                try writeJsonString(w, @tagName(kind));
+                first = false;
             }
             try w.writeByte(']');
         },
@@ -211,6 +236,31 @@ pub fn writeResidueFingerprint(allocator: std.mem.Allocator, table: *Table, stru
             r2[0],                                r2[1],
             r2[2],                                r2[3],
             .{ .int = e.value_ptr.count },        .{ .float = .{ .v = e.value_ptr.min_distance } },
+        });
+    }
+}
+
+/// Per-residue binding pocket summary around `--select1`.
+pub fn writePocket(table: *Table, structure: *const model.Structure, residues: []const pocket.PocketResidue) !void {
+    for (residues) |pr| {
+        const rep = &structure.atoms.items[pr.rep_atom];
+        const near = &structure.atoms.items[pr.nearest_atom];
+        const partner = &structure.atoms.items[pr.nearest_partner_atom];
+        const r = residueValues(rep);
+        try table.row(&.{
+            .{ .int = rep.model },
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            .{ .flag = pr.is_protein },
+            .{ .int = pr.n_contacts },
+            .{ .int = pr.n_residue_atoms },
+            .{ .int = pr.n_partner_atoms },
+            .{ .float = .{ .v = pr.min_distance } },
+            .{ .str = near.name.slice() },
+            .{ .str = partner.name.slice() },
+            .{ .kinds = pr.interactions },
         });
     }
 }
