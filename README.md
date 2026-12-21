@@ -69,6 +69,9 @@ zinterface --select1 chain:A --select2 chain:B --residue complex.cif
 # All interaction types, a looser H-bond cutoff
 zinterface --types all --set hbond_max_da=3.8 complex.cif
 
+# Binding-pocket residues within 5.0 Å of the ligand (with interaction tags)
+zinterface --pocket --pocket-radius 5.0 complex.cif
+
 # Inspect how every atom was typed
 zinterface --features complex.cif
 ```
@@ -88,15 +91,17 @@ For example, `--select1 ligand,!artifact,!ion` keeps only "real" ligands.
 ## Batch processing
 
 ```sh
-zinterface batch --ccd components.cif structures/ -o results/
+zinterface batch --threads 8 --ccd components.cif structures/ -o results/
 ```
 
 `batch` writes one `<file>.interactions.tsv` per structure (or `.residue.tsv`
-/ `.features.tsv` with `--residue` / `--features`) and a `manifest.tsv` that
-records each file's status. The CCD is read and indexed once. A failing
-structure is recorded in the manifest and makes the exit status 1, but does
-not stop the batch. All single-structure options apply, including `--ligand`
-to screen one pose file against many receptors.
+/ `.pocket.tsv` / `.features.tsv` with `--residue` / `--pocket` / `--features`)
+and a deterministic `manifest.tsv` that records each file's status. Structures
+are processed across worker threads (`-t`/`--threads N`, default `0` = auto
+CPU count), while the CCD is read and indexed once and shared read-only across
+workers. A failing structure is recorded in the manifest and makes the exit
+status 1, but does not stop the batch. All single-structure options apply,
+including `--ligand` to screen one pose file against many receptors.
 
 ## Docking poses (SDF)
 
@@ -131,6 +136,9 @@ Other tables:
 
 - `--residue`: a residue-pair fingerprint
 - `--occupancy`: residue-pair frequencies across models or poses
+- `--pocket`: binding-pocket residues of `--select2` within `--pocket-radius` Å
+  (default `5.0`) of `--select1`, with contact counts, minimum distance,
+  nearest atom pair, and interaction type tags
 - `--features`: per-atom typing
 
 `--json` writes any table as one JSON document, with typed numbers, `null`

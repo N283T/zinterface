@@ -9,6 +9,7 @@ const topology = @import("topology.zig");
 const typing = @import("typing.zig");
 const selection = @import("selection.zig");
 const interactions = @import("interactions.zig");
+const pocket_mod = @import("pocket.zig");
 
 pub const Analysis = struct {
     allocator: std.mem.Allocator,
@@ -59,6 +60,19 @@ pub const Analysis = struct {
             in2[i] = selection.matches(a, select2);
         }
         return interactions.detect(self.allocator, &self.structure, &self.topo, &self.features, .{ .in1 = in1, .in2 = in2 }, params, kinds);
+    }
+
+    pub fn extractPocket(self: *Analysis, select1: []const u8, select2: []const u8, radius: f64, records: []const interactions.Record) !std.ArrayListUnmanaged(pocket_mod.PocketResidue) {
+        const n = self.structure.atoms.items.len;
+        const in1 = try self.allocator.alloc(bool, n);
+        defer self.allocator.free(in1);
+        const in2 = try self.allocator.alloc(bool, n);
+        defer self.allocator.free(in2);
+        for (self.structure.atoms.items, 0..) |a, i| {
+            in1[i] = selection.matches(a, select1);
+            in2[i] = selection.matches(a, select2);
+        }
+        return pocket_mod.extract(self.allocator, &self.structure, &self.topo, in1, in2, radius, records);
     }
 };
 
