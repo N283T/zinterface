@@ -3,7 +3,7 @@
 //! THIRD_PARTY_NOTICES.md. Coordinates are returned in Å.
 
 const std = @import("std");
-const zio = @import("ztraj-io");
+const zio = @import("zbiokit_traj");
 
 pub const types = zio.types;
 pub const xtc = zio.xtc;
