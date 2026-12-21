@@ -4,7 +4,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    // Standalone trajectory I/O (XTC/DCD readers) from zbiokit-commons.
+    // Standalone trajectory I/O (XTC/DCD readers) and BinaryCIF codec from zbiokit-commons.
     const commons = b.dependency("zbiokit_commons", .{
         .target = target,
         .optimize = optimize,
@@ -14,7 +14,10 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "zbiokit_traj", .module = commons.module("traj") }},
+        .imports = &.{
+            .{ .name = "zbiokit_traj", .module = commons.module("traj") },
+            .{ .name = "zbiokit_bcif", .module = commons.module("bcif") },
+        },
     });
     const options = b.addOptions();
     options.addOption([]const u8, "version", "0.1.0");

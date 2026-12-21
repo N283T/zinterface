@@ -1,7 +1,9 @@
 const std = @import("std");
+const zbiokit_bcif = @import("zbiokit_bcif");
+const bcif_col = zbiokit_bcif.column;
 const model = @import("model.zig");
 
-pub const InputFormat = enum { pdb, mmcif };
+pub const InputFormat = enum { pdb, mmcif, bcif };
 
 pub const Profile = struct {
     raw_parse_ns: u64 = 0,
@@ -11,7 +13,9 @@ pub const Profile = struct {
 
 pub fn detectFormat(path: []const u8, source: []const u8) !InputFormat {
     if (std.mem.endsWith(u8, path, ".pdb") or std.mem.endsWith(u8, path, ".ent") or std.mem.endsWith(u8, path, ".pdb.gz") or std.mem.endsWith(u8, path, ".ent.gz")) return .pdb;
+    if (std.mem.endsWith(u8, path, ".bcif") or std.mem.endsWith(u8, path, ".bcif.gz")) return .bcif;
     if (std.mem.endsWith(u8, path, ".cif") or std.mem.endsWith(u8, path, ".mmcif") or std.mem.endsWith(u8, path, ".cif.gz") or std.mem.endsWith(u8, path, ".mmcif.gz")) return .mmcif;
+    if (bcif_col.looksLike(source)) return .bcif;
     const trimmed = std.mem.trimStart(u8, source, " \t\r\n");
     if (std.mem.startsWith(u8, trimmed, "data_") or std.mem.indexOf(u8, trimmed, "_atom_site.") != null) return .mmcif;
     if (std.mem.startsWith(u8, trimmed, "ATOM  ") or std.mem.startsWith(u8, trimmed, "HETATM") or std.mem.indexOf(u8, trimmed, "\nATOM  ") != null or std.mem.indexOf(u8, trimmed, "\nHETATM") != null) return .pdb;
@@ -36,6 +40,7 @@ fn parseImpl(allocator: std.mem.Allocator, source: []const u8, format: InputForm
     var structure = switch (format) {
         .pdb => try parsePdb(allocator, source, wanted_model),
         .mmcif => try parseMmcif(allocator, source, wanted_model),
+        .bcif => try parseBcif(allocator, source, wanted_model),
     };
     errdefer structure.deinit(allocator);
     if (structure.atoms.items.len == 0) return error.NoAtomsForModel;
@@ -276,6 +281,113 @@ fn parseMmcif(allocator: std.mem.Allocator, source: []const u8, wanted_model: u3
         return result;
     }
     return error.NoAtomSiteLoop;
+}
+
+fn bcifColumnPresent(col: bcif_col.Column) bool {
+    return col.data != .bytes;
+}
+
+fn bcifPreferredStr(primary: *const bcif_col.Column, fallback: *const bcif_col.Column, row: usize, default: []const u8) ![]const u8 {
+    if (try primary.str(row)) |v| {
+        if (v.len != 0 and !std.mem.eql(u8, v, ".") and !std.mem.eql(u8, v, "?")) return v;
+    }
+    if (try fallback.str(row)) |v| {
+        if (v.len != 0 and !std.mem.eql(u8, v, ".") and !std.mem.eql(u8, v, "?")) return v;
+    }
+    return default;
+}
+
+fn parseBcif(allocator: std.mem.Allocator, source: []const u8, wanted_model: u32) !model.Structure {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+
+    const container = try bcif_col.Container.open(scratch, allocator, source);
+    const block = container.firstBlock();
+    const cat = (try block.category("atom_site")) orelse return error.NoAtomSiteLoop;
+
+    const group_c = try cat.column("group_PDB");
+    const id_c = try cat.column("id");
+    const elem_c = try cat.column("type_symbol");
+    const auth_name_c = try cat.column("auth_atom_id");
+    const label_name_c = try cat.column("label_atom_id");
+    const alt_c = try cat.column("label_alt_id");
+    const auth_resn_c = try cat.column("auth_comp_id");
+    const label_resn_c = try cat.column("label_comp_id");
+    const auth_chain_c = try cat.column("auth_asym_id");
+    const label_chain_c = try cat.column("label_asym_id");
+    const auth_seq_c = try cat.column("auth_seq_id");
+    const label_seq_c = try cat.column("label_seq_id");
+    const ins_c = try cat.column("pdbx_PDB_ins_code");
+    const x_c = try cat.column("Cartn_x");
+    const y_c = try cat.column("Cartn_y");
+    const z_c = try cat.column("Cartn_z");
+    const occ_c = try cat.column("occupancy");
+    const model_c = try cat.column("pdbx_PDB_model_num");
+
+    if ((!bcifColumnPresent(auth_name_c) and !bcifColumnPresent(label_name_c)) or
+        (!bcifColumnPresent(auth_resn_c) and !bcifColumnPresent(label_resn_c)) or
+        (!bcifColumnPresent(auth_chain_c) and !bcifColumnPresent(label_chain_c)) or
+        (!bcifColumnPresent(auth_seq_c) and !bcifColumnPresent(label_seq_c)) or
+        !bcifColumnPresent(x_c) or !bcifColumnPresent(y_c) or !bcifColumnPresent(z_c))
+        return error.MissingAtomSiteColumn;
+
+    var result = model.Structure{};
+    errdefer result.deinit(allocator);
+    const has_elem = bcifColumnPresent(elem_c);
+
+    for (0..cat.rows) |row| {
+        const row_model_i = model_c.int(row) orelse 1;
+        if (row_model_i < 0) return error.InvalidModelNumber;
+        const row_model: u32 = @intCast(row_model_i);
+        if (wanted_model != 0 and row_model != wanted_model) continue;
+
+        const atom_name = try model.Field.init(try bcifPreferredStr(&auth_name_c, &label_name_c, row, ""));
+        const group = (try group_c.str(row)) orelse "ATOM";
+        const is_atom_group = std.ascii.eqlIgnoreCase(group, "ATOM");
+        if (!is_atom_group and !std.ascii.eqlIgnoreCase(group, "HETATM")) return error.InvalidAtomSiteGroup;
+
+        const x = x_c.float64(row) orelse return error.NonFiniteCoordinate;
+        const y = y_c.float64(row) orelse return error.NonFiniteCoordinate;
+        const z = z_c.float64(row) orelse return error.NonFiniteCoordinate;
+        if (!std.math.isFinite(x) or !std.math.isFinite(y) or !std.math.isFinite(z)) return error.NonFiniteCoordinate;
+
+        const occupancy = occ_c.float64(row) orelse 1.0;
+        if (!std.math.isFinite(occupancy) or occupancy < 0) return error.InvalidOccupancy;
+
+        const seq = auth_seq_c.int(row) orelse label_seq_c.int(row) orelse return error.InvalidResidueSequence;
+        const serial: u32 = if (id_c.int(row)) |v|
+            (if (v >= 0) @intCast(v) else @intCast(result.atoms.items.len + 1))
+        else
+            @intCast(result.atoms.items.len + 1);
+
+        const label_chain = try bcifPreferredStr(&label_chain_c, &auth_chain_c, row, "");
+        const alt_text = (try alt_c.str(row)) orelse "";
+        const ins_text = (try ins_c.str(row)) orelse "";
+        const elem_field = if (has_elem)
+            try model.Field.init((try elem_c.str(row)) orelse "")
+        else
+            try model.inferElement(atom_name.slice());
+
+        try result.atoms.append(allocator, .{
+            .serial = serial,
+            .model = row_model,
+            .record = if (is_atom_group) .atom else .hetatm,
+            .name = atom_name,
+            .altloc = try model.Field.init(if (std.mem.eql(u8, alt_text, ".") or std.mem.eql(u8, alt_text, "?")) "" else alt_text),
+            .residue_name = try model.Field.init(try bcifPreferredStr(&auth_resn_c, &label_resn_c, row, "")),
+            .chain = try model.Field.init(try bcifPreferredStr(&auth_chain_c, &label_chain_c, row, "")),
+            .internal_chain = try model.Field.init(label_chain),
+            .residue_seq = seq,
+            .insertion = try model.Field.init(if (std.mem.eql(u8, ins_text, ".") or std.mem.eql(u8, ins_text, "?")) "" else ins_text),
+            .element = elem_field,
+            .x = x,
+            .y = y,
+            .z = z,
+            .occupancy = occupancy,
+        });
+    }
+    return result;
 }
 
 fn altBetter(candidate: model.Atom, incumbent: model.Atom) bool {
@@ -541,7 +653,103 @@ test "mmCIF rejects missing required atom-site columns" {
 test "gzip-style suffix and HETATM content detection" {
     try std.testing.expectEqual(InputFormat.pdb, try detectFormat("ligand.pdb.gz", ""));
     try std.testing.expectEqual(InputFormat.mmcif, try detectFormat("structure.cif.gz", ""));
+    try std.testing.expectEqual(InputFormat.bcif, try detectFormat("structure.bcif", ""));
+    try std.testing.expectEqual(InputFormat.bcif, try detectFormat("structure.bcif.gz", ""));
     try std.testing.expectEqual(InputFormat.pdb, try detectFormat("unknown", "HETATM    1"));
+}
+
+test "BinaryCIF parsing matches mmCIF atoms, altlocs, and models" {
+    const allocator = std.testing.allocator;
+    const Doc = zbiokit_bcif.Document;
+    const Val = zbiokit_bcif.Value;
+    const Col = zbiokit_bcif.Column;
+    const Cat = zbiokit_bcif.Category;
+    const Block = zbiokit_bcif.DataBlock;
+
+    const groups = [_]Val{ .{ .text = "ATOM" }, .{ .text = "ATOM" }, .{ .text = "HETATM" } };
+    const ids = [_]Val{ .{ .text = "1" }, .{ .text = "2" }, .{ .text = "3" } };
+    const elems = [_]Val{ .{ .text = "C" }, .{ .text = "C" }, .{ .text = "O" } };
+    const names = [_]Val{ .{ .text = "CA" }, .{ .text = "CA" }, .{ .text = "O1" } };
+    const alts = [_]Val{ .{ .text = "A" }, .{ .text = "B" }, .{ .text = "", .kind = .not_applicable } };
+    const comps = [_]Val{ .{ .text = "ALA" }, .{ .text = "ALA" }, .{ .text = "LIG" } };
+    const chains = [_]Val{ .{ .text = "A" }, .{ .text = "A" }, .{ .text = "B" } };
+    const seqs = [_]Val{ .{ .text = "1" }, .{ .text = "1" }, .{ .text = "301" } };
+    const xs = [_]Val{ .{ .text = "1.25" }, .{ .text = "2.50" }, .{ .text = "4.00" } };
+    const ys = [_]Val{ .{ .text = "-0.50" }, .{ .text = "0.00" }, .{ .text = "1.00" } };
+    const zs = [_]Val{ .{ .text = "3.00" }, .{ .text = "3.00" }, .{ .text = "3.00" } };
+    const occs = [_]Val{ .{ .text = "0.30" }, .{ .text = "0.70" }, .{ .text = "1.00" } };
+    const models = [_]Val{ .{ .text = "1" }, .{ .text = "1" }, .{ .text = "1" } };
+
+    const cols = [_]Col{
+        .{ .name = "group_PDB", .values = &groups },
+        .{ .name = "id", .values = &ids },
+        .{ .name = "type_symbol", .values = &elems },
+        .{ .name = "label_atom_id", .values = &names },
+        .{ .name = "label_alt_id", .values = &alts },
+        .{ .name = "label_comp_id", .values = &comps },
+        .{ .name = "label_asym_id", .values = &chains },
+        .{ .name = "label_seq_id", .values = &seqs },
+        .{ .name = "Cartn_x", .values = &xs },
+        .{ .name = "Cartn_y", .values = &ys },
+        .{ .name = "Cartn_z", .values = &zs },
+        .{ .name = "occupancy", .values = &occs },
+        .{ .name = "pdbx_PDB_model_num", .values = &models },
+    };
+    const cats = [_]Cat{.{ .name = "atom_site", .columns = &cols }};
+    const blocks = [_]Block{.{ .name = "demo", .categories = &cats }};
+    var doc = Doc{
+        .arena = std.heap.ArenaAllocator.init(allocator),
+        .blocks = &blocks,
+    };
+    defer doc.deinit();
+
+    const bcif_bytes = try zbiokit_bcif.encode(allocator, doc);
+    defer allocator.free(bcif_bytes);
+
+    // Content sniffing recognizes BinaryCIF without a file extension.
+    try std.testing.expectEqual(InputFormat.bcif, try detectFormat("unknown", bcif_bytes));
+
+    var s_bcif = try parse(allocator, bcif_bytes, .bcif, 1);
+    defer s_bcif.deinit(allocator);
+
+    const mmcif_src =
+        \\data_demo
+        \\loop_
+        \\_atom_site.group_PDB
+        \\_atom_site.id
+        \\_atom_site.type_symbol
+        \\_atom_site.label_atom_id
+        \\_atom_site.label_alt_id
+        \\_atom_site.label_comp_id
+        \\_atom_site.label_asym_id
+        \\_atom_site.label_seq_id
+        \\_atom_site.Cartn_x
+        \\_atom_site.Cartn_y
+        \\_atom_site.Cartn_z
+        \\_atom_site.occupancy
+        \\_atom_site.pdbx_PDB_model_num
+        \\ATOM 1 C CA A ALA A 1 1.25 -0.50 3.00 0.30 1
+        \\ATOM 2 C CA B ALA A 1 2.50 0.00 3.00 0.70 1
+        \\HETATM 3 O O1 . LIG B 301 4.00 1.00 3.00 1.00 1
+        \\#
+    ;
+    var s_cif = try parse(allocator, mmcif_src, .mmcif, 1);
+    defer s_cif.deinit(allocator);
+
+    try std.testing.expectEqual(s_cif.atoms.items.len, s_bcif.atoms.items.len);
+    for (s_cif.atoms.items, s_bcif.atoms.items) |a, b| {
+        try std.testing.expectEqual(a.serial, b.serial);
+        try std.testing.expectEqual(a.record, b.record);
+        try std.testing.expectEqualStrings(a.name.slice(), b.name.slice());
+        try std.testing.expectEqualStrings(a.residue_name.slice(), b.residue_name.slice());
+        try std.testing.expectEqualStrings(a.chain.slice(), b.chain.slice());
+        try std.testing.expectEqual(a.residue_seq, b.residue_seq);
+        try std.testing.expectEqualStrings(a.element.slice(), b.element.slice());
+        try std.testing.expectApproxEqAbs(a.x, b.x, 1e-9);
+        try std.testing.expectApproxEqAbs(a.y, b.y, 1e-9);
+        try std.testing.expectApproxEqAbs(a.z, b.z, 1e-9);
+        try std.testing.expectApproxEqAbs(a.occupancy, b.occupancy, 1e-9);
+    }
 }
 
 test "PDB hybrid-36 identifiers" {

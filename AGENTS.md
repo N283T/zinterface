@@ -24,13 +24,13 @@ An independent member of the ZBioKit family: keep the command-line tool useful o
 ## Gotchas
 
 - `model.zig`, `parser.zig`, `gzip.zig` and `selection.zig` were copied from `zcontact` (MIT, same author).
-- XTC/DCD readers come from `ztraj` as a package dependency: only its `ztraj-io` module, with
-  `.io_only = true` so ztraj never fetches its lazy `zsasa` dependency. `src/traj.zig` wraps it.
+- XTC/DCD readers (`traj` module) and BinaryCIF decoding (`bcif` module) come from `zbiokit-commons`
+  as a package dependency. `src/traj.zig` wraps `traj`; `src/parser.zig` wraps `bcif`.
   The XDR/XTC decoder is BSD-2 (xdrfile/mdtraj); see `THIRD_PARTY_NOTICES.md`.
 
 ## Do not
 
-- Do not depend on a sibling repository (`$HOME/ghq/github.com/N283T/...`) except through a module
-  that pulls in nothing beyond what zinterface uses (as with `ztraj-io`); copy small pieces instead.
+- Do not depend on a sibling repository (`$HOME/ghq/github.com/N283T/...`) except through a narrow
+  module that pulls in nothing beyond what zinterface uses (as with `zbiokit-commons`); copy small pieces instead.
 - Do not add hydrogen placement; recommend `zhyd` (reduce port) for adding hydrogens.
 - Do not install packages globally; the unified ZBioKit distribution is out of scope here.
