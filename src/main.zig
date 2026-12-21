@@ -56,7 +56,7 @@ fn usage(program: []const u8) void {
         \\zinterface {s} — non-covalent interactions in PDB/mmCIF structures
         \\
         \\USAGE:
-        \\  {s} [OPTIONS] <structure.pdb|structure.cif[.gz]>
+        \\  {s} [OPTIONS] <structure.pdb|structure.cif|structure.bcif[.gz]>
         \\  {s} batch [OPTIONS] <input-dir> -o <output-dir>
         \\
         \\  batch writes <file>.<table>.tsv (or .json) per structure plus
@@ -420,7 +420,7 @@ fn run(allocator: std.mem.Allocator, config: Config) !void {
 }
 
 fn isStructureFile(name: []const u8) bool {
-    const suffixes = [_][]const u8{ ".pdb", ".pdb.gz", ".ent", ".ent.gz", ".cif", ".cif.gz", ".mmcif", ".mmcif.gz" };
+    const suffixes = [_][]const u8{ ".pdb", ".pdb.gz", ".ent", ".ent.gz", ".cif", ".cif.gz", ".mmcif", ".mmcif.gz", ".bcif", ".bcif.gz" };
     for (suffixes) |suffix| if (std.mem.endsWith(u8, name, suffix)) return true;
     return false;
 }
