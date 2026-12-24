@@ -1,5 +1,7 @@
 # zinterface
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25596749.svg)](https://doi.org/10.5281/zenodo.25596749)
+
 `zinterface` is a standalone Zig CLI that detects non-covalent interactions in
 biomolecular structures. It covers protein–ligand, protein–protein and
 protein–nucleic acid structures, in the spirit of PLIP, ProLIF, Arpeggio and
