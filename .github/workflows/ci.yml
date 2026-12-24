@@ -1,58 +1,85 @@
 name: CI
 
-# A change to documentation only (Markdown, docs/, LICENSE) runs no CI:
-# no file of it is built or read by the tests.
 on:
   push:
+    branches: [main]
     paths-ignore:
       - '**.md'
+      - '.gitignore'
+      - '.zenodo.json'
+      - 'CITATION.cff'
       - 'docs/**'
+      - 'plans/**'
+      - 'benchmarks/**'
+      - 'website/**'
       - 'LICENSE'
   pull_request:
+    branches: [main]
     paths-ignore:
       - '**.md'
+      - '.gitignore'
+      - '.zenodo.json'
+      - 'CITATION.cff'
       - 'docs/**'
+      - 'plans/**'
+      - 'benchmarks/**'
+      - 'website/**'
       - 'LICENSE'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  test:
-    name: Zig 0.17.1 (${{ matrix.os }})
+  fmt:
+    name: Format check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+          cache-key: ${{ hashFiles('build.zig.zon') }}
+
+      - name: Check formatting
+        run: zig fmt --check build.zig build.zig.zon src/*.zig tests/*.zig
+
+  build:
+    name: Build & Test (${{ matrix.name }})
+    needs: [fmt]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
-            zig_archive: zig-x86_64-linux-0.17.1
-            zig_sha256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+            name: Linux
           - os: macos-latest
-            zig_archive: zig-aarch64-macos-0.17.1
-            zig_sha256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+            name: macOS
     steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Zig
-        env:
-          ZIG_ARCHIVE: ${{ matrix.zig_archive }}
-          ZIG_SHA256: ${{ matrix.zig_sha256 }}
-        run: |
-          curl --fail --location --retry 3 --output zig.tar.xz \
-            "https://ziglang.org/download/0.17.1/${ZIG_ARCHIVE}.tar.xz"
-          echo "${ZIG_SHA256}  zig.tar.xz" | shasum -a 256 --check
-          tar -xJf zig.tar.xz
-          echo "${PWD}/${ZIG_ARCHIVE}" >> "${GITHUB_PATH}"
-      - name: Check formatting
-        run: zig fmt --check build.zig build.zig.zon src/*.zig tests/*.zig
-      - name: Run tests
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+          cache-key: ${{ hashFiles('build.zig.zon') }}
+
+      - name: Run unit tests
         run: zig build test --summary all
-      - name: Build ReleaseFast CLI
+
+      - name: Build ReleaseFast
         run: zig build -Doptimize=ReleaseFast --summary all
+
       - name: Check version
         run: test "$(./zig-out/bin/zinterface --version)" = "zinterface 0.1.0"
